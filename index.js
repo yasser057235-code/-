@@ -1,5 +1,6 @@
 // SKR Dashboard + Discord Bot
 const express = require("express");
+const bcrypt = require("bcryptjs");
 const fs = require("fs");
 const path = require("path");
 const { randomUUID } = require("crypto");
@@ -22,11 +23,14 @@ function readData() {
   try {
     return JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
   } catch {
-    return { guilds: {} };
+    return { avatarPasswordHash: null, guilds: {} };
   }
 }
 
 let db = readData();
+if (!Object.prototype.hasOwnProperty.call(db, "avatarPasswordHash")) {
+  db.avatarPasswordHash = null;
+}
 function save() {
   fs.writeFileSync(DATA_FILE, JSON.stringify(db, null, 2));
 }
@@ -55,6 +59,7 @@ function defaultSettings() {
       supportRole: "",
       image: ""
     }],
+    customCommands: [],
     levelsEnabled: false, protectionEnabled: false
   };
 }
@@ -129,32 +134,66 @@ async function findAuditEntry(guild, action, targetId) {
   } catch {
     return null;
   }
+
+  async function syncApplicationCommands(guildId) {
+    if (!client.isReady() || !client.user) return;
+    const settings = settingsFor(guildId);
+    const builtIns = [
+      new SlashCommandBuilder().setName("ban").setDescription("حظر عضو").addUserOption(option =>
+        option.setName("member").setDescription("العضو").setRequired(true)).addStringOption(option =>
+        option.setName("reason").setDescription("السبب")),
+      new SlashCommandBuilder().setName("kick").setDescription("طرد عضو").addUserOption(option =>
+        option.setName("member").setDescription("العضو").setRequired(true)).addStringOption(option =>
+        option.setName("reason").setDescription("السبب")),
+      new SlashCommandBuilder().setName("clear").setDescription("حذف رسائل").addIntegerOption(option =>
+        option.setName("amount").setDescription("العدد").setMinValue(1).setMaxValue(100).setRequired(true)),
+      new SlashCommandBuilder().setName("timeout").setDescription("إسكات عضو").addUserOption(option =>
+        option.setName("member").setDescription("العضو").setRequired(true)).addIntegerOption(option =>
+        option.setName("minutes").setDescription("المدة بالدقائق").setMinValue(1).setMaxValue(40320).setRequired(true)),
+      new SlashCommandBuilder().setName("ticket-panel").setDescription("إرسال لوحة التذاكر"),
+      new SlashCommandBuilder().setName("warn").setDescription("إنذار عضو").addUserOption(option =>
+        option.setName("member").setDescription("العضو").setRequired(true)).addStringOption(option =>
+        option.setName("reason").setDescription("السبب")),
+      new SlashCommandBuilder().setName("lock").setDescription("قفل الروم الحالي"),
+      new SlashCommandBuilder().setName("unlock").setDescription("فتح الروم الحالي"),
+      new SlashCommandBuilder().setName("slowmode").setDescription("تحديد وضع بطئ للروم").addIntegerOption(option =>
+        option.setName("seconds").setDescription("الثواني").setMinValue(0).setMaxValue(21600).setRequired(true)),
+      new SlashCommandBuilder().setName("userinfo").setDescription("عرض معلومات عضو").addUserOption(option =>
+        option.setName("member").setDescription("العضو").setRequired(true)),
+      new SlashCommandBuilder().setName("serverinfo").setDescription("عرض معلومات السيرفر")
+    ];
+    const custom = (Array.isArray(settings.customCommands) ? settings.customCommands : [])
+      .filter(command => command.enabled)
+      .slice(0, 25)
+      .map(command => new SlashCommandBuilder()
+        .setName(command.name)
+        .setDescription(safeText(command.description || "أمر مخصص", 100)));
+    try {
+      const rest = new REST({ version: "10" }).setToken(process.env.DISCORD_TOKEN);
+      const guild = client.guilds.cache.get(guildId);
+      if (guild) {
+        await rest.put(Routes.applicationGuildCommands(client.user.id, guildId), {
+          body: [...builtIns, ...custom].map(command =>
+            command.setDefaultMemberPermissions(PermissionFlagsBits.Administrator).toJSON()
+          )
+        });
+      }
+    } catch (error) {
+      console.error("Guild command sync failed:", error.message);
+    }
+  }
 }
 
 client.once("ready", async () => {
   console.log(`SKR ready as ${client.user.tag}`);
-  const commands = [
-    new SlashCommandBuilder().setName("ban").setDescription("حظر عضو").addUserOption(option =>
-      option.setName("member").setDescription("العضو").setRequired(true)).addStringOption(option =>
-      option.setName("reason").setDescription("السبب")),
-    new SlashCommandBuilder().setName("kick").setDescription("طرد عضو").addUserOption(option =>
-      option.setName("member").setDescription("العضو").setRequired(true)).addStringOption(option =>
-      option.setName("reason").setDescription("السبب")),
-    new SlashCommandBuilder().setName("clear").setDescription("حذف رسائل").addIntegerOption(option =>
-      option.setName("amount").setDescription("العدد").setMinValue(1).setMaxValue(100).setRequired(true)),
-    new SlashCommandBuilder().setName("timeout").setDescription("إسكات عضو").addUserOption(option =>
-      option.setName("member").setDescription("العضو").setRequired(true)).addIntegerOption(option =>
-      option.setName("minutes").setDescription("المدة بالدقائق").setMinValue(1).setMaxValue(40320).setRequired(true)),
-    new SlashCommandBuilder().setName("ticket-panel").setDescription("إرسال لوحة التذاكر")
-  ].map(command => command.setDefaultMemberPermissions(PermissionFlagsBits.Administrator).toJSON());
-
-  try {
-    const rest = new REST({ version: "10" }).setToken(process.env.DISCORD_TOKEN);
-    await rest.put(Routes.applicationCommands(client.user.id), { body: commands });
-    console.log("Slash commands registered");
-  } catch (error) {
-    console.error("Command registration:", error.message);
+  for (const guild of client.guilds.cache.values()) {
+    await syncApplicationCommands(guild.id);
   }
+  console.log("Slash commands registered");
+});
+
+client.on("guildCreate", async guild => {
+  await syncApplicationCommands(guild.id);
 });
 
 client.on("guildMemberAdd", async member => {
@@ -214,6 +253,28 @@ client.on("messageCreate", async message => {
   const s = settingsFor(message.guild.id);
   const content = message.content || "";
   const member = message.member;
+
+  if (Array.isArray(s.customCommands)) {
+    const custom = s.customCommands.find(command => {
+      if (!command.enabled) return false;
+      const aliases = String(command.aliases || "")
+        .split(",")
+        .map(alias => alias.trim().toLowerCase())
+        .filter(Boolean);
+      return aliases.some(alias => content.toLowerCase() === alias || content.toLowerCase().startsWith(`${alias} `));
+    });
+    if (custom) {
+      const response = safeText(custom.response, 2000);
+      if (custom.embed) {
+        await message.channel.send({
+          embeds: [new EmbedBuilder().setColor(0x398bff).setTitle(safeText(custom.title, 256)).setDescription(response)]
+        }).catch(() => {});
+      } else if (response) {
+        await message.reply(response).catch(() => {});
+      }
+      return;
+    }
+  }
 
   if (s.antiBadWords && member && !member.permissions.has(PermissionFlagsBits.ManageMessages)) {
     const found = (Array.isArray(s.badWords) ? s.badWords : []).find(word =>
@@ -302,7 +363,19 @@ client.on("interactionCreate", async interaction => {
       return interaction.reply({ content: "هذا الأمر مخصص للـ Administrator فقط.", ephemeral: true });
     }
     const { commandName } = interaction;
-    if (commandName === "ban" || commandName === "kick") {
+    const s = settingsFor(interaction.guildId);
+    const customCommand = (Array.isArray(s.customCommands) ? s.customCommands : [])
+      .find(command => command.enabled && command.name === commandName);
+    if (customCommand) {
+      const response = safeText(customCommand.response, 2000);
+      if (customCommand.embed) {
+        await interaction.reply({
+          embeds: [new EmbedBuilder().setColor(0x398bff).setTitle(safeText(customCommand.title, 256)).setDescription(response)]
+        });
+      } else {
+        await interaction.reply({ content: response || "تم تنفيذ الأمر.", ephemeral: Boolean(customCommand.ephemeral) });
+      }
+    } else if (commandName === "ban" || commandName === "kick") {
       const user = interaction.options.getUser("member");
       const target = await interaction.guild.members.fetch(user.id).catch(() => null);
       if (!target) return interaction.reply({ content: "ما قدرت ألقى العضو.", ephemeral: true });
@@ -332,6 +405,52 @@ client.on("interactionCreate", async interaction => {
       } catch {
         await interaction.reply({ content: "تعذر التنفيذ، تحقق من الصلاحيات.", ephemeral: true });
       }
+    } else if (commandName === "warn") {
+      const user = interaction.options.getUser("member");
+      const reason = interaction.options.getString("reason") || "بدون سبب";
+      await interaction.reply({ content: `تم إصدار إنذار لـ ${user.tag}: ${safeText(reason, 500)}` });
+    } else if (commandName === "lock" || commandName === "unlock") {
+      try {
+        await interaction.channel.permissionOverwrites.edit(interaction.guild.id, {
+          SendMessages: commandName === "unlock"
+        });
+        await interaction.reply({ content: commandName === "lock" ? "تم قفل الروم." : "تم فتح الروم." });
+      } catch {
+        await interaction.reply({ content: "تعذر تغيير صلاحيات الروم.", ephemeral: true });
+      }
+    } else if (commandName === "slowmode") {
+      const seconds = interaction.options.getInteger("seconds");
+      try {
+        await interaction.channel.setRateLimitPerUser(seconds);
+        await interaction.reply({ content: seconds ? `تم ضبط الوضع البطيء: ${seconds} ثانية.` : "تم إيقاف الوضع البطيء." });
+      } catch {
+        await interaction.reply({ content: "تعذر تغيير الوضع البطيء.", ephemeral: true });
+      }
+    } else if (commandName === "userinfo") {
+      const user = interaction.options.getUser("member");
+      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
+      await interaction.reply({
+        embeds: [new EmbedBuilder()
+          .setTitle(user.tag)
+          .setThumbnail(user.displayAvatarURL({ size: 256 }))
+          .addFields(
+            { name: "معرّف المستخدم", value: user.id, inline: true },
+            { name: "انضمام السيرفر", value: member?.joinedAt?.toLocaleString("ar") || "غير متاح", inline: true }
+          )
+          .setColor(0x398bff)]
+      });
+    } else if (commandName === "serverinfo") {
+      await interaction.reply({
+        embeds: [new EmbedBuilder()
+          .setTitle(interaction.guild.name)
+          .setThumbnail(interaction.guild.iconURL({ size: 256 }))
+          .addFields(
+            { name: "المعرف", value: interaction.guild.id, inline: true },
+            { name: "الأعضاء", value: String(interaction.guild.memberCount), inline: true },
+            { name: "الرومات", value: String(interaction.guild.channels.cache.size), inline: true }
+          )
+          .setColor(0x398bff)]
+      });
     } else if (commandName === "ticket-panel") {
       const s = settingsFor(interaction.guildId);
       const ticketTypes = s.ticketTypes.slice(0, 25);
@@ -442,8 +561,59 @@ app.get("/api/status", (req, res) => res.json({
   publicAccess: true,
   botReady: client.isReady(),
   botName: client.user?.tag || null,
-  botId: client.user?.id || null
+  botId: client.user?.id || null,
+  botAvatar: client.user?.displayAvatarURL({ size: 128 }) || null,
+  avatarPasswordSet: Boolean(db.avatarPasswordHash)
 }));
+
+app.post("/api/bot/avatar/password", express.json({ limit: "10kb" }), async (req, res) => {
+  const currentPassword = safeText(req.body.currentPassword, 200);
+  const newPassword = safeText(req.body.newPassword, 200);
+  if (newPassword.length < 8) {
+    return res.status(400).json({ error: "كلمة المرور يجب أن تكون 8 أحرف على الأقل." });
+  }
+  if (!db.avatarPasswordHash) {
+    if (process.env.OWNER_PASSWORD) {
+      db.avatarPasswordHash = await bcrypt.hash(process.env.OWNER_PASSWORD, 10);
+    } else {
+      db.avatarPasswordHash = await bcrypt.hash(newPassword, 10);
+      save();
+      return res.json({ ok: true, changed: true });
+    }
+  }
+  if (!await bcrypt.compare(currentPassword, db.avatarPasswordHash)) {
+    return res.status(401).json({ error: "كلمة المرور الحالية غير صحيحة." });
+  }
+  db.avatarPasswordHash = await bcrypt.hash(newPassword, 10);
+  save();
+  res.json({ ok: true, changed: true });
+});
+
+app.post("/api/bot/avatar", express.json({ limit: "6mb" }), async (req, res) => {
+  if (!db.avatarPasswordHash) {
+    return res.status(403).json({ error: "عيّن كلمة مرور خاصة بتغيير صورة البوت أولاً." });
+  }
+  const password = safeText(req.body.password, 200);
+  if (!await bcrypt.compare(password, db.avatarPasswordHash)) {
+    return res.status(401).json({ error: "كلمة المرور غير صحيحة." });
+  }
+  const match = typeof req.body.data === "string"
+    ? req.body.data.match(/^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/)
+    : null;
+  if (!match) return res.status(400).json({ error: "ارفع صورة PNG أو JPG أو WEBP فقط." });
+  const buffer = Buffer.from(match[1], "base64");
+  if (!buffer.length || buffer.length > 4 * 1024 * 1024) {
+    return res.status(413).json({ error: "حجم الصورة يجب ألا يتجاوز 4 ميجابايت." });
+  }
+  if (!client.isReady()) return res.status(503).json({ error: "البوت غير متصل بـ Discord الآن." });
+  try {
+    await client.user.setAvatar(buffer);
+    res.json({ ok: true, botAvatar: client.user.displayAvatarURL({ size: 128 }) });
+  } catch (error) {
+    console.error("Avatar update failed:", error.message);
+    res.status(400).json({ error: "تعذر تغيير صورة البوت. تحقق من الصيغة وحاول لاحقًا." });
+  }
+});
 
 const uploadAttempts = new Map();
 app.post("/api/uploads", express.json({ limit: "6mb" }), async (req, res) => {
@@ -586,7 +756,32 @@ app.put("/api/settings/:guildId", (req, res) => {
   if (current.ticketTypes.length === 0) {
     return res.status(400).json({ error: "أضف خيار تذكرة واحدًا على الأقل." });
   }
+  if (Array.isArray(current.customCommands)) {
+    const names = new Set();
+    const commands = current.customCommands.slice(0, 25);
+    for (const command of commands) {
+      if (!command || typeof command !== "object" || Array.isArray(command)) {
+        return res.status(400).json({ error: "أحد الأوامر المخصصة غير صالح." });
+      }
+      const name = String(command.name || "").trim().toLowerCase();
+      if (!/^[a-z][a-z0-9-]{0,31}$/.test(name)) {
+        return res.status(400).json({ error: "اسم الأمر يجب أن يبدأ بحرف ويحتوي على أحرف إنجليزية وأرقام أو شرطة فقط." });
+      }
+      if (names.has(name)) return res.status(400).json({ error: "لا يمكن تكرار اسم أمر مخصص." });
+      names.add(name);
+      command.name = name;
+      command.description = safeText(command.description, 100);
+      command.aliases = safeText(command.aliases, 200);
+      command.title = safeText(command.title, 256);
+      command.response = safeText(command.response, 2000);
+      command.enabled = Boolean(command.enabled);
+      command.embed = Boolean(command.embed);
+      command.ephemeral = Boolean(command.ephemeral);
+    }
+    current.customCommands = commands;
+  }
   save();
+  syncApplicationCommands(guildId).catch(() => {});
   res.json({ ok: true, settings: current });
 });
 

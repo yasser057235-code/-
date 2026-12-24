@@ -43,6 +43,7 @@
     .notice{border-color:#294a70;background:linear-gradient(120deg,#10284a,#101722 70%)}
     .ticket-type-card{border:1px solid var(--line);border-radius:15px;background:linear-gradient(145deg,#111b29,#0c121b);padding:18px;margin:14px 0}
     .ticket-type-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.ticket-type-head h4{margin:0}
+    .command-card{border:1px solid var(--line);border-radius:15px;background:linear-gradient(145deg,#111b29,#0c121b);padding:18px;margin:14px 0}
     .upload-control{max-width:100%;padding:9px!important;background:#0e1622!important;border:1px dashed #2b3b50!important}
     .upload-button{display:inline-flex;align-items:center;gap:8px;margin:8px 0;padding:10px 15px;border:1px solid #2b3b50;border-radius:12px;background:#111a28;color:#d8eaff;font-weight:700;cursor:pointer}
     .upload-button:hover{border-color:#398bff;color:#fff}
@@ -77,6 +78,7 @@
     ["moderation","🔨 الإشراف"],["welcome","👋 الترحيب والمغادرة"],["tickets","🎫 التذاكر"],
     ["logs","📋 السجلات"],["auto","🤖 الردود التلقائية"],["roles","🎭 الرتب التلقائية"],
     ["line","🖼️ الصورة التلقائية"],["react","💙 التفاعل التلقائي"],["levels","📈 المستويات"]
+    ,["commands","⌨️ الأوامر المخصصة"],["bot","🤖 صورة البوت"]
   ];
   let current="home", settings={}, channels=[], roles=[];
   let guildId="";
@@ -94,6 +96,8 @@
     const status=await api("/api/status");
     $("botStatus").textContent=status.botReady?"● البوت متصل":"● البوت غير متصل";
     window.BOT_ID=status.botId||"";
+    window.AVATAR_PASSWORD_SET=status.avatarPasswordSet||false;
+    window.BOT_AVATAR=status.botAvatar||"";
     const gs=await api("/api/guilds");
     window.GUILDS=gs;
     if(gs.length){
@@ -204,6 +208,50 @@
       };
     });
   }
+  function commandCard(command,index){
+    return `<section class="command-card" data-custom-command="${esc(command.id||index)}">
+      <div class="ticket-type-head"><h4>أمر مخصص ${index+1}</h4><button class="danger" type="button" onclick="removeCustomCommand(${index})">حذف الأمر</button></div>
+      <div class="grid">
+        <div class="field"><label>اسم الأمر Slash</label><input data-command-name maxlength="32" placeholder="welcome" value="${esc(command.name||"")}"></div>
+        <div class="field"><label>اختصارات نصية مفصولة بفاصلة</label><input data-command-aliases placeholder="!مرحبا,!welcome" value="${esc(command.aliases||"")}"></div>
+        <div class="field"><label>وصف الأمر</label><input data-command-description maxlength="100" value="${esc(command.description||"")}"></div>
+        <div class="field"><label>عنوان Embed اختياري</label><input data-command-title maxlength="256" value="${esc(command.title||"")}"></div>
+      </div>
+      <label class="check"><input type="checkbox" id="commandEnabled-${index}" ${command.enabled?"checked":""}> تفعيل الأمر</label>
+      <label class="check"><input type="checkbox" id="commandEmbed-${index}" ${command.embed?"checked":""}> إرسال رد بتصميم Embed</label>
+      <label class="check"><input type="checkbox" id="commandEphemeral-${index}" ${command.ephemeral?"checked":""}> رد Slash خاص يظهر لمرسل الأمر</label>
+      <div class="field"><label>الرد أو الرسالة</label><textarea data-command-response maxlength="2000">${esc(command.response||"")}</textarea></div>
+    </section>`;
+  }
+  function collectCustomCommands(){
+    return [...document.querySelectorAll("[data-custom-command]")].map(card=>{
+      const index=[...document.querySelectorAll("[data-custom-command]")].indexOf(card);
+      return {
+        id:card.dataset.customCommand,
+        name:card.querySelector("[data-command-name]").value.trim(),
+        aliases:card.querySelector("[data-command-aliases]").value,
+        description:card.querySelector("[data-command-description]").value,
+        title:card.querySelector("[data-command-title]").value,
+        response:card.querySelector("[data-command-response]").value,
+        enabled:$(`commandEnabled-${index}`)?.checked||false,
+        embed:$(`commandEmbed-${index}`)?.checked||false,
+        ephemeral:$(`commandEphemeral-${index}`)?.checked||false
+      };
+    });
+  }
+  function addCustomCommand(){
+    const commands=collectCustomCommands();
+    if(commands.length>=25)return alert("الحد الأقصى 25 أمرًا مخصصًا.");
+    commands.push({id:String(Date.now()),name:"",aliases:"",description:"أمر مخصص",title:"",response:"",enabled:true,embed:false,ephemeral:false});
+    settings.customCommands=commands;
+    render();
+  }
+  function removeCustomCommand(index){
+    const commands=collectCustomCommands();
+    commands.splice(index,1);
+    settings.customCommands=commands;
+    render();
+  }
   function preserveTicketEditor(){
     settings.ticketPanelTitle=$("ticketPanelTitle")?.value??settings.ticketPanelTitle;
     settings.ticketPanelDescription=$("ticketPanelDescription")?.value??settings.ticketPanelDescription;
@@ -230,7 +278,7 @@
   function render(){
     $("pageTitle").textContent=sections.find(x=>x[0]===current)?.[1]||"SKR";
     let c="";
-    if(current==="home") c=`<div class="panel notice"><h3>اللوحة العامة</h3><p class="muted">يمكنك إدارة البوت والسيرفرات ومحتوى الترحيب والتذاكر والصور التلقائية من مكان واحد.</p></div><div class="cards"><div class="panel"><div class="muted">حالة البوت</div><div class="metric">${$("botStatus").textContent.includes("متصل")?"متصل":"غير متصل"}</div></div><div class="panel"><div class="muted">أقسام اللوحة</div><div class="metric">12</div></div><div class="panel"><div class="muted">السيرفر المحدد</div><div class="metric">${esc(guildName||"—")}</div></div></div><div class="panel"><h3>مرحباً بك في SKR</h3><p class="muted">إدارة السيرفر، الترحيب، التذاكر، الحماية والرسائل التلقائية من مكان واحد.</p></div>`;
+    if(current==="home") c=`<div class="panel notice"><h3>اللوحة العامة</h3><p class="muted">يمكنك إدارة البوت والسيرفرات ومحتوى الترحيب والتذاكر والصور التلقائية من مكان واحد.</p></div><div class="cards"><div class="panel"><div class="muted">حالة البوت</div><div class="metric">${$("botStatus").textContent.includes("متصل")?"متصل":"غير متصل"}</div></div><div class="panel"><div class="muted">أقسام اللوحة</div><div class="metric">14</div></div><div class="panel"><div class="muted">السيرفر المحدد</div><div class="metric">${esc(guildName||"—")}</div></div></div><div class="panel"><h3>مرحباً بك في SKR</h3><p class="muted">إدارة السيرفر، الترحيب، التذاكر، الحماية والأوامر والصور التلقائية من مكان واحد.</p></div>`;
     if(current==="general") c=`${guildSelect()}<div class="panel"><h3>الإعدادات العامة</h3>${toggle("protectionEnabled","تفعيل أنظمة الحماية الأساسية")}</div>`;
     if(current==="protection") c=`<div class="panel"><h3>حماية المحادثات</h3>${toggle("antiLinks","منع جميع الروابط")}${toggle("antiInvites","منع الدعوات")}${toggle("antiSpam","منع السبام")}${field("spamLimit","حد السبام","5")}${toggle("antiBadWords","منع الكلمات المسيئة")}${area("badWordsText","الكلمات الممنوعة — افصل بينها بفاصلة")}</div><div class="panel"><h3>حماية السيرفر</h3>${toggle("antiBotJoin","منع البوتات غير المسموح بها")}${area("allowedBotIdsText","معرّفات البوتات المسموح بها")}${toggle("protectChannels","حماية الرومات")}${toggle("protectMassActions","حماية من الحظر والطرد الجماعي")}</div>`;
     if(current==="moderation") c=`<div class="panel"><h3>أوامر الإشراف</h3><p class="muted">الأوامر المتاحة: /ban /kick /timeout /clear /ticket-panel</p></div>`;
@@ -242,6 +290,8 @@
     if(current==="line") c=`<div class="panel"><h3>صورة تلقائية</h3>${toggle("autoLineEnabled","تفعيل إرسال الصورة بعد كل رسالة")}<label>الروم الذي يُرسل فيه الصورة بعد كل رسالة</label>${chSelect("autoLineChannel")}${imageField("autoLineImage","صورة التلقائي")}</div>`;
     if(current==="react") c=`<div class="panel"><h3>التفاعل التلقائي</h3>${toggle("autoReactEnabled","تفعيل التفاعل")}<label>الروم</label>${chSelect("autoReactChannel")}${field("autoReactEmoji","الإيموجي","💙")}</div>`;
     if(current==="levels") c=`<div class="panel"><h3>المستويات</h3>${toggle("levelsEnabled","تفعيل احتساب المستويات")}<p class="muted">النسخة الحالية تبدأ احتسابًا داخليًا فقط.</p></div>`;
+    if(current==="commands") c=`<div class="panel"><h3>الأوامر المخصصة</h3><p class="muted">أنشئ أوامر Slash بأسماء إنجليزية، وأضف اختصارات نصية مثل !مرحبا أو !info. الردود مزامنة مع السيرفر بعد الحفظ.</p><div class="ticket-type-head"><h3>قائمة الأوامر</h3><button type="button" onclick="addCustomCommand()">＋ إضافة أمر</button></div><div id="customCommands">${(settings.customCommands||[]).map(commandCard).join("")||'<p class="muted">لا توجد أوامر مخصصة بعد.</p>'}</div></div>`;
+    if(current==="bot") c=`<div class="panel"><h3>صورة البوت</h3><p class="muted">يتطلب الأمر كلمة مرور خاصة لتغيير الصورة. اختر صورة PNG أو JPG أو WEBP بحجم حتى 4 ميجابايت.</p><img class="image-preview ${window.BOT_AVATAR?"":"hidden"}" src="${esc(window.BOT_AVATAR||"")}" alt="صورة البوت الحالية"><div class="field"><label>كلمة مرور تغيير الصورة</label><input id="avatarPassword" type="password" autocomplete="current-password" placeholder="كلمة المرور الخاصة"></div><div class="field"><label>تحديد كلمة مرور جديدة</label><input id="avatarPasswordNew" type="password" autocomplete="new-password" placeholder="8 أحرف على الأقل"><input id="avatarPasswordCurrent" type="password" autocomplete="current-password" placeholder="كلمة المرور الحالية إذا كانت محددة"><button type="button" onclick="setAvatarPassword()">حفظ كلمة المرور</button><span id="avatarPasswordStatus" class="small"></span></div><div class="field"><label>الصورة الجديدة</label><label class="upload-button">🖼️ اختيار صورة البوت<input class="hidden" type="file" accept="image/png,image/jpeg,image/webp" onchange="uploadBotAvatar(event)"></label><span id="avatarUploadStatus" class="small"></span></div></div>`;
     if(current!=="home") c+=`<div class="row"><button onclick="saveSettings()">حفظ الإعدادات</button><span class="small" id="saveMsg"></span></div>`;
     $("content").innerHTML=c;
     if($("badWordsText")) $("badWordsText").value=(settings.badWords||[]).join(", ");
@@ -260,10 +310,55 @@
       const i=line.indexOf("|");return i<0?null:{trigger:line.slice(0,i).trim(),reply:line.slice(i+1).trim()};
     }).filter(x=>x&&x.trigger&&x.reply);
     if(current==="tickets")body.ticketTypes=collectTicketTypes();
+    if(current==="commands")body.customCommands=collectCustomCommands();
     try{
       await api("/api/settings/"+id,{method:"PUT",body:JSON.stringify(body)});
       settings=await api("/api/settings/"+id);$("saveMsg").textContent="تم الحفظ ✓";
     }catch(e){$("saveMsg").textContent=e.message}
+  }
+  async function setAvatarPassword(){
+    const currentPassword=$("avatarPasswordCurrent")?.value||"",
+      newPassword=$("avatarPasswordNew")?.value||"",
+      status=$("avatarPasswordStatus");
+    if(!newPassword||newPassword.length<8){
+      status.textContent="كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل.";
+      return;
+    }
+    try{
+      await api("/api/bot/avatar/password",{method:"POST",body:JSON.stringify({currentPassword,newPassword})});
+      window.AVATAR_PASSWORD_SET=true;
+      $("avatarPassword").value=newPassword;
+      status.textContent="تم حفظ كلمة المرور الخاصة ✓";
+    }catch(error){status.textContent=error.message}
+  }
+  async function uploadBotAvatar(event){
+    const file=event.target.files?.[0], status=$("avatarUploadStatus");
+    if(!file)return;
+    if(!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>4*1024*1024){
+      status.textContent="اختر PNG أو JPG أو WEBP بحجم لا يتجاوز 4 ميجابايت.";
+      event.target.value="";
+      return;
+    }
+    const password=$("avatarPassword")?.value||"";
+    if(!password){
+      status.textContent="أدخل كلمة المرور الخاصة أولاً.";
+      event.target.value="";
+      return;
+    }
+    status.textContent="جارٍ تغيير الصورة...";
+    try{
+      const data=await new Promise((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onload=()=>resolve(reader.result);
+        reader.onerror=()=>reject(new Error("تعذر قراءة الصورة."));
+        reader.readAsDataURL(file);
+      });
+      const result=await api("/api/bot/avatar",{method:"POST",body:JSON.stringify({password,data})});
+      window.BOT_AVATAR=result.botAvatar;
+      status.textContent="تم تغيير صورة البوت ✓";
+      render();
+    }catch(error){status.textContent=error.message}
+    event.target.value="";
   }
   start().catch(error=>{$("botStatus").textContent=error.message});
   </script>

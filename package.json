@@ -12,6 +12,7 @@
     "node": ">=20"
   },
   "dependencies": {
+    "bcryptjs": "^2.4.3",
     "discord.js": "^14.19.3",
     "express": "^4.21.2"
   }
