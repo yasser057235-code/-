@@ -1,6 +1,5 @@
 // SKR Dashboard + Discord Bot
 const express = require("express");
-const bcrypt = require("bcryptjs");
 const fs = require("fs");
 const path = require("path");
 const { randomUUID } = require("crypto");
@@ -23,7 +22,7 @@ function readData() {
   try {
     return JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
   } catch {
-    return { passwordHash: null, guilds: {} };
+    return { guilds: {} };
   }
 }
 
@@ -56,8 +55,7 @@ function defaultSettings() {
       supportRole: "",
       image: ""
     }],
-    imageRelayEnabled: false, imageRelaySource: "", imageRelayDestination: "", imageRelayImage: "",
-    levelsEnabled: false, protectionEnabled: false, selfRoles: []
+    levelsEnabled: false, protectionEnabled: false
   };
 }
 function settingsFor(guildId) {
@@ -267,14 +265,6 @@ client.on("messageCreate", async message => {
   }
   if (s.autoReactEnabled && s.autoReactChannel === message.channel.id && s.autoReactEmoji) {
     await message.react(s.autoReactEmoji).catch(() => {});
-  }
-  if (s.imageRelayEnabled && s.imageRelaySource === message.channel.id &&
-      s.imageRelayDestination && s.imageRelayImage) {
-    const destination = message.guild.channels.cache.get(s.imageRelayDestination);
-    if (destination?.isTextBased()) {
-      await destination.send({ embeds: [new EmbedBuilder().setImage(s.imageRelayImage)] })
-        .catch(error => console.error("Image relay failed:", error.message));
-    }
   }
 });
 
@@ -523,7 +513,7 @@ app.put("/api/settings/:guildId", (req, res) => {
   const current = settingsFor(guildId);
   const body = req.body || {};
   const defaults = defaultSettings();
-  const imageFields = ["welcomeImage", "leaveImage", "ticketPanelImage", "imageRelayImage", "autoLineImage"];
+  const imageFields = ["welcomeImage", "leaveImage", "ticketPanelImage", "autoLineImage"];
   for (const field of imageFields) {
     if (field in body && safeImageUrl(body[field]) === null) {
       return res.status(400).json({ error: `${field} يجب أن يكون رابط صورة يبدأ بـ HTTPS.` });
@@ -622,22 +612,6 @@ app.get("/api/roles/:guildId", (req, res) => {
   );
 });
 
-app.post("/api/password", async (req, res) => {
-  const oldPassword = safeText(req.body.oldPassword, 200);
-  const newPassword = safeText(req.body.newPassword, 200);
-  if (!db.passwordHash && process.env.OWNER_PASSWORD) {
-    db.passwordHash = await bcrypt.hash(process.env.OWNER_PASSWORD, 10);
-  }
-  if (!newPassword || newPassword.length < 8) {
-    return res.status(400).json({ error: "كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل." });
-  }
-  if (!db.passwordHash || !(await bcrypt.compare(oldPassword, db.passwordHash))) {
-    return res.status(401).json({ error: "كلمة المرور الحالية غير صحيحة." });
-  }
-  db.passwordHash = await bcrypt.hash(newPassword, 10);
-  save();
-  res.json({ ok: true });
-});
 
 app.get("*", (req, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
 
