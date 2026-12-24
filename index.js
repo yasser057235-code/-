@@ -134,8 +134,9 @@ async function findAuditEntry(guild, action, targetId) {
   } catch {
     return null;
   }
+}
 
-  async function syncApplicationCommands(guildId) {
+async function syncApplicationCommands(guildId) {
     if (!client.isReady() || !client.user) return;
     const settings = settingsFor(guildId);
     const builtIns = [
@@ -182,7 +183,6 @@ async function findAuditEntry(guild, action, targetId) {
       console.error("Guild command sync failed:", error.message);
     }
   }
-}
 
 client.once("ready", async () => {
   console.log(`SKR ready as ${client.user.tag}`);
