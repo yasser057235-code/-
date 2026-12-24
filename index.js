@@ -1,6 +1,5 @@
 // SKR Dashboard + Discord Bot
 const express = require("express");
-const session = require("express-session");
 const bcrypt = require("bcryptjs");
 const fs = require("fs");
 const path = require("path");
@@ -52,27 +51,7 @@ function settingsFor(guildId) {
 function safeText(value, max = 1500) {
   return String(value ?? "").slice(0, max);
 }
-function isOwner(req) {
-  return req.session && req.session.owner === true;
-}
-function auth(req, res, next) {
-  if (!isOwner(req)) return res.status(401).json({ error: "سجل الدخول أولاً" });
-  next();
-}
-
 app.use(express.json({ limit: "100kb" }));
-app.use(session({
-  name: "skr.sid",
-  secret: process.env.SESSION_SECRET || "change-this-session-secret-before-deploy",
-  resave: false,
-  saveUninitialized: false,
-  cookie: {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    maxAge: 12 * 60 * 60 * 1000
-  }
-}));
 app.use(express.static(path.join(__dirname, "public")));
 
 const client = new Client({
@@ -381,31 +360,13 @@ client.on("interactionCreate", async interaction => {
 });
 
 app.get("/api/status", (req, res) => res.json({
-  loggedIn: isOwner(req),
+  publicAccess: true,
   botReady: client.isReady(),
   botName: client.user?.tag || null,
   botId: client.user?.id || null
 }));
 
-app.post("/api/login", async (req, res) => {
-  const password = safeText(req.body.password, 200);
-  if (!db.passwordHash) {
-    if (!process.env.OWNER_PASSWORD) {
-      return res.status(503).json({ error: "عيّن OWNER_PASSWORD في إعدادات الاستضافة أولاً." });
-    }
-    db.passwordHash = await bcrypt.hash(process.env.OWNER_PASSWORD, 10);
-    save();
-  }
-  if (await bcrypt.compare(password, db.passwordHash)) {
-    req.session.owner = true;
-    return res.json({ ok: true });
-  }
-  return res.status(401).json({ error: "كلمة المرور غير صحيحة." });
-});
-
-app.post("/api/logout", (req, res) => req.session.destroy(() => res.json({ ok: true })));
-
-app.get("/api/guilds", auth, (req, res) => {
+app.get("/api/guilds", (req, res) => {
   const guilds = client.guilds.cache.map(guild => ({
     id: guild.id,
     name: guild.name,
@@ -414,14 +375,14 @@ app.get("/api/guilds", auth, (req, res) => {
   res.json(guilds);
 });
 
-app.get("/api/settings/:guildId", auth, (req, res) => {
+app.get("/api/settings/:guildId", (req, res) => {
   if (!client.guilds.cache.has(req.params.guildId)) {
     return res.status(404).json({ error: "البوت ليس في هذا السيرفر." });
   }
   res.json(settingsFor(req.params.guildId));
 });
 
-app.put("/api/settings/:guildId", auth, (req, res) => {
+app.put("/api/settings/:guildId", (req, res) => {
   const guildId = req.params.guildId;
   if (!client.guilds.cache.has(guildId)) {
     return res.status(404).json({ error: "البوت ليس في هذا السيرفر." });
@@ -448,7 +409,7 @@ app.put("/api/settings/:guildId", auth, (req, res) => {
   res.json({ ok: true, settings: current });
 });
 
-app.get("/api/channels/:guildId", auth, (req, res) => {
+app.get("/api/channels/:guildId", (req, res) => {
   const guild = client.guilds.cache.get(req.params.guildId);
   if (!guild) return res.status(404).json({ error: "السيرفر غير موجود" });
   res.json(guild.channels.cache
@@ -461,7 +422,7 @@ app.get("/api/channels/:guildId", auth, (req, res) => {
   );
 });
 
-app.get("/api/roles/:guildId", auth, (req, res) => {
+app.get("/api/roles/:guildId", (req, res) => {
   const guild = client.guilds.cache.get(req.params.guildId);
   if (!guild) return res.status(404).json({ error: "السيرفر غير موجود" });
   res.json(guild.roles.cache
@@ -470,9 +431,12 @@ app.get("/api/roles/:guildId", auth, (req, res) => {
   );
 });
 
-app.post("/api/password", auth, async (req, res) => {
+app.post("/api/password", async (req, res) => {
   const oldPassword = safeText(req.body.oldPassword, 200);
   const newPassword = safeText(req.body.newPassword, 200);
+  if (!db.passwordHash && process.env.OWNER_PASSWORD) {
+    db.passwordHash = await bcrypt.hash(process.env.OWNER_PASSWORD, 10);
+  }
   if (!newPassword || newPassword.length < 8) {
     return res.status(400).json({ error: "كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل." });
   }
