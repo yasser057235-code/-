@@ -31,7 +31,8 @@ function save() {
 function defaultSettings() {
   return {
     welcomeEnabled: false, welcomeChannel: "", welcomeMessage: "ياهلا {user} نورت السيرفر",
-    leaveEnabled: false, leaveChannel: "", leaveMessage: "مع السلامة {username}",
+    welcomeImage: "",
+    leaveEnabled: false, leaveChannel: "", leaveMessage: "مع السلامة {username}", leaveImage: "",
     antiLinks: false, antiInvites: true, antiSpam: false, spamLimit: 5,
     antiBadWords: false, badWords: ["سب", "كلب", "حمار"], antiBotJoin: true, allowedBotIds: [],
     protectChannels: true, protectMassActions: true,
@@ -41,15 +42,29 @@ function defaultSettings() {
     autoReactEnabled: false, autoReactChannel: "", autoReactEmoji: "💙",
     logsEnabled: false, logsChannel: "",
     ticketsEnabled: false, ticketCategory: "", ticketSupportRole: "",
+    ticketPanelTitle: "الدعم الفني | SKR",
+    ticketPanelDescription: "اضغط الزر لفتح تذكرة خاصة مع فريق الدعم.",
+    ticketPanelImage: "", ticketMessage: "أهلاً {user}، اشرح طلبك هنا.",
+    imageRelayEnabled: false, imageRelaySource: "", imageRelayDestination: "", imageRelayImage: "",
     levelsEnabled: false, protectionEnabled: false, selfRoles: []
   };
 }
 function settingsFor(guildId) {
-  if (!db.guilds[guildId]) db.guilds[guildId] = defaultSettings();
+  db.guilds[guildId] = { ...defaultSettings(), ...(db.guilds[guildId] || {}) };
   return db.guilds[guildId];
 }
 function safeText(value, max = 1500) {
   return String(value ?? "").slice(0, max);
+}
+function safeImageUrl(value) {
+  const text = safeText(value, 500).trim();
+  if (!text) return "";
+  try {
+    const url = new URL(text);
+    return url.protocol === "https:" && !url.username && !url.password ? url.toString() : null;
+  } catch {
+    return null;
+  }
 }
 app.use(express.json({ limit: "100kb" }));
 app.use(express.static(path.join(__dirname, "public")));
@@ -135,7 +150,11 @@ client.on("guildMemberAdd", async member => {
   if (s.welcomeEnabled && s.welcomeChannel) {
     const channel = member.guild.channels.cache.get(s.welcomeChannel);
     if (channel && channel.isTextBased()) {
-      await channel.send(fillMessage(s.welcomeMessage, member)).catch(() => {});
+      const embed = new EmbedBuilder()
+        .setColor(0x2583e8)
+        .setDescription(fillMessage(s.welcomeMessage, member));
+      if (s.welcomeImage) embed.setImage(s.welcomeImage);
+      await channel.send({ embeds: [embed] }).catch(() => {});
     }
   }
   await sendLog(member.guild, `دخل العضو ${member.user.tag}`);
@@ -146,7 +165,11 @@ client.on("guildMemberRemove", async member => {
   if (s.leaveEnabled && s.leaveChannel) {
     const channel = member.guild.channels.cache.get(s.leaveChannel);
     if (channel && channel.isTextBased()) {
-      await channel.send(safeText(s.leaveMessage).replaceAll("{username}", member.user.username)).catch(() => {});
+      const embed = new EmbedBuilder()
+        .setColor(0x64748b)
+        .setDescription(safeText(s.leaveMessage).replaceAll("{username}", member.user.username));
+      if (s.leaveImage) embed.setImage(s.leaveImage);
+      await channel.send({ embeds: [embed] }).catch(() => {});
     }
   }
   await sendLog(member.guild, `غادر العضو ${member.user.tag}`);
@@ -219,6 +242,14 @@ client.on("messageCreate", async message => {
   if (s.autoReactEnabled && s.autoReactChannel === message.channel.id && s.autoReactEmoji) {
     await message.react(s.autoReactEmoji).catch(() => {});
   }
+  if (s.imageRelayEnabled && s.imageRelaySource === message.channel.id &&
+      s.imageRelayDestination && s.imageRelayImage) {
+    const destination = message.guild.channels.cache.get(s.imageRelayDestination);
+    if (destination?.isTextBased()) {
+      await destination.send({ embeds: [new EmbedBuilder().setImage(s.imageRelayImage)] })
+        .catch(error => console.error("Image relay failed:", error.message));
+    }
+  }
 });
 
 client.on("channelUpdate", async (oldChannel, newChannel) => {
@@ -286,6 +317,7 @@ client.on("interactionCreate", async interaction => {
         await interaction.reply({ content: "تعذر التنفيذ، تحقق من الصلاحيات.", ephemeral: true });
       }
     } else if (commandName === "ticket-panel") {
+      const s = settingsFor(interaction.guildId);
       const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId("skr_open_ticket")
@@ -293,11 +325,13 @@ client.on("interactionCreate", async interaction => {
           .setEmoji("🎫")
           .setStyle(ButtonStyle.Primary)
       );
+      const panel = new EmbedBuilder()
+        .setTitle(safeText(s.ticketPanelTitle, 256) || "الدعم الفني | SKR")
+        .setDescription(safeText(s.ticketPanelDescription, 4000) || "اضغط الزر لفتح تذكرة خاصة.")
+        .setColor(0x2583e8);
+      if (s.ticketPanelImage) panel.setImage(s.ticketPanelImage);
       await interaction.channel.send({
-        embeds: [new EmbedBuilder()
-          .setTitle("الدعم الفني | SKR")
-          .setDescription("اضغط الزر لفتح تذكرة خاصة.")
-          .setColor(0x2583e8)],
+        embeds: [panel],
         components: [row]
       });
       await interaction.reply({ content: "تم إرسال لوحة التذاكر.", ephemeral: true });
@@ -334,7 +368,11 @@ client.on("interactionCreate", async interaction => {
       const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId("skr_close_ticket").setLabel("إغلاق التذكرة").setStyle(ButtonStyle.Danger)
       );
-      await channel.send({ content: `أهلاً ${interaction.user}`, components: [row] });
+      const ticketEmbed = new EmbedBuilder()
+        .setColor(0x2583e8)
+        .setDescription(safeText(s.ticketMessage, 4000).replaceAll("{user}", `<@${interaction.user.id}>`));
+      if (s.ticketPanelImage) ticketEmbed.setImage(s.ticketPanelImage);
+      await channel.send({ embeds: [ticketEmbed], components: [row] });
       await interaction.reply({ content: `تم فتح تذكرتك: ${channel}`, ephemeral: true });
     } catch {
       await interaction.reply({ content: "تعذر فتح التذكرة.", ephemeral: true });
@@ -389,8 +427,35 @@ app.put("/api/settings/:guildId", (req, res) => {
   }
   const current = settingsFor(guildId);
   const body = req.body || {};
-  for (const key of Object.keys(defaultSettings())) {
-    if (key in body) current[key] = body[key];
+  const defaults = defaultSettings();
+  const imageFields = ["welcomeImage", "leaveImage", "ticketPanelImage", "imageRelayImage"];
+  for (const field of imageFields) {
+    if (field in body && safeImageUrl(body[field]) === null) {
+      return res.status(400).json({ error: `${field} يجب أن يكون رابط صورة يبدأ بـ HTTPS.` });
+    }
+  }
+  for (const key of Object.keys(defaults)) {
+    if (!(key in body)) continue;
+    const defaultValue = defaults[key];
+    if (typeof defaultValue === "boolean" && typeof body[key] !== "boolean") {
+      return res.status(400).json({ error: `قيمة الإعداد ${key} غير صالحة.` });
+    }
+    if (typeof defaultValue === "string" && typeof body[key] !== "string") {
+      return res.status(400).json({ error: `قيمة الإعداد ${key} غير صالحة.` });
+    }
+    if (Array.isArray(defaultValue) && !Array.isArray(body[key])) {
+      return res.status(400).json({ error: `قيمة الإعداد ${key} غير صالحة.` });
+    }
+    if (typeof defaultValue === "number" &&
+        (typeof body[key] !== "number" || !Number.isFinite(body[key]))) {
+      return res.status(400).json({ error: `قيمة الإعداد ${key} غير صالحة.` });
+    }
+    current[key] = imageFields.includes(key) ? safeImageUrl(body[key]) : body[key];
+  }
+  for (const key of ["welcomeMessage", "leaveMessage", "ticketPanelTitle", "ticketPanelDescription", "ticketMessage"]) {
+    const limit = key === "ticketPanelTitle" ? 256 :
+      key === "ticketPanelDescription" || key === "ticketMessage" ? 4000 : 1800;
+    current[key] = safeText(current[key], limit);
   }
   current.badWords = Array.isArray(current.badWords)
     ? current.badWords.slice(0, 100).map(word => safeText(word, 60)).filter(Boolean)
