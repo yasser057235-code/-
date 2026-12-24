@@ -3,6 +3,7 @@ const express = require("express");
 const bcrypt = require("bcryptjs");
 const fs = require("fs");
 const path = require("path");
+const { randomUUID } = require("crypto");
 const {
   Client, GatewayIntentBits, Partials, REST, Routes,
   SlashCommandBuilder, PermissionFlagsBits, ChannelType,
@@ -14,7 +15,9 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = path.join(__dirname, "data");
 const DATA_FILE = path.join(DATA_DIR, "settings.json");
+const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(DATA_DIR, "uploads");
 fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 function readData() {
   try {
@@ -45,12 +48,28 @@ function defaultSettings() {
     ticketPanelTitle: "الدعم الفني | SKR",
     ticketPanelDescription: "اضغط الزر لفتح تذكرة خاصة مع فريق الدعم.",
     ticketPanelImage: "", ticketMessage: "أهلاً {user}، اشرح طلبك هنا.",
+    ticketTypes: [{
+      id: "support",
+      name: "الدعم العام",
+      description: "افتح تذكرة للتواصل مع فريق الدعم.",
+      category: "",
+      supportRole: "",
+      image: ""
+    }],
     imageRelayEnabled: false, imageRelaySource: "", imageRelayDestination: "", imageRelayImage: "",
     levelsEnabled: false, protectionEnabled: false, selfRoles: []
   };
 }
 function settingsFor(guildId) {
-  db.guilds[guildId] = { ...defaultSettings(), ...(db.guilds[guildId] || {}) };
+  const existing = db.guilds[guildId] || {};
+  db.guilds[guildId] = { ...defaultSettings(), ...existing };
+  if (!Array.isArray(existing.ticketTypes) || existing.ticketTypes.length === 0) {
+    db.guilds[guildId].ticketTypes = [{
+      ...defaultSettings().ticketTypes[0],
+      category: existing.ticketCategory || "",
+      supportRole: existing.ticketSupportRole || ""
+    }];
+  }
   return db.guilds[guildId];
 }
 function safeText(value, max = 1500) {
@@ -66,8 +85,13 @@ function safeImageUrl(value) {
     return null;
   }
 }
-app.use(express.json({ limit: "100kb" }));
+app.set("trust proxy", 1);
+app.use((req, res, next) => {
+  if (req.path === "/api/uploads") return next();
+  return express.json({ limit: "100kb" })(req, res, next);
+});
 app.use(express.static(path.join(__dirname, "public")));
+app.use("/uploads", express.static(UPLOAD_DIR, { immutable: true, maxAge: "1y" }));
 
 const client = new Client({
   intents: [
@@ -318,31 +342,44 @@ client.on("interactionCreate", async interaction => {
       }
     } else if (commandName === "ticket-panel") {
       const s = settingsFor(interaction.guildId);
-      const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId("skr_open_ticket")
-          .setLabel("فتح تذكرة")
-          .setEmoji("🎫")
-          .setStyle(ButtonStyle.Primary)
-      );
+      const ticketTypes = s.ticketTypes.slice(0, 25);
+      const rows = [];
+      for (let i = 0; i < ticketTypes.length; i += 5) {
+        rows.push(new ActionRowBuilder().addComponents(ticketTypes.slice(i, i + 5).map(type =>
+          new ButtonBuilder()
+            .setCustomId(`skr_ticket:${type.id}`)
+            .setLabel(safeText(type.name, 80) || "فتح تذكرة")
+            .setEmoji("🎫")
+            .setStyle(ButtonStyle.Primary)
+        )));
+      }
       const panel = new EmbedBuilder()
         .setTitle(safeText(s.ticketPanelTitle, 256) || "الدعم الفني | SKR")
-        .setDescription(safeText(s.ticketPanelDescription, 4000) || "اضغط الزر لفتح تذكرة خاصة.")
+        .setDescription([
+          safeText(s.ticketPanelDescription, 1000),
+          ...ticketTypes.map(type => `**${safeText(type.name, 80)}** — ${safeText(type.description, 200)}`)
+        ].filter(Boolean).join("\n\n").slice(0, 4000))
         .setColor(0x2583e8);
       if (s.ticketPanelImage) panel.setImage(s.ticketPanelImage);
       await interaction.channel.send({
         embeds: [panel],
-        components: [row]
+        components: rows
       });
       await interaction.reply({ content: "تم إرسال لوحة التذاكر.", ephemeral: true });
     }
   }
 
-  if (interaction.isButton() && interaction.customId === "skr_open_ticket") {
+  if (interaction.isButton() &&
+      (interaction.customId === "skr_open_ticket" || interaction.customId.startsWith("skr_ticket:"))) {
     const s = settingsFor(interaction.guildId);
     if (!s.ticketsEnabled) {
       return interaction.reply({ content: "نظام التذاكر غير مفعل.", ephemeral: true });
     }
+    const typeId = interaction.customId === "skr_open_ticket"
+      ? s.ticketTypes[0]?.id
+      : interaction.customId.slice("skr_ticket:".length);
+    const ticketType = s.ticketTypes.find(type => type.id === typeId);
+    if (!ticketType) return interaction.reply({ content: "نوع التذكرة غير موجود.", ephemeral: true });
     const existing = interaction.guild.channels.cache.find(
       channel => channel.name === `ticket-${interaction.user.id}`
     );
@@ -353,16 +390,22 @@ client.on("interactionCreate", async interaction => {
         { id: interaction.guild.id, deny: [PermissionFlagsBits.ViewChannel] },
         { id: interaction.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] }
       ];
-      if (s.ticketSupportRole) {
+      const supportRole = ticketType.supportRole || s.ticketSupportRole;
+      if (supportRole) {
         overwrites.push({
-          id: s.ticketSupportRole,
-          allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages]
+          id: supportRole,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.ReadMessageHistory
+          ]
         });
       }
       const channel = await interaction.guild.channels.create({
         name: `ticket-${interaction.user.id}`,
         type: ChannelType.GuildText,
-        parent: s.ticketCategory || null,
+        parent: ticketType.category || s.ticketCategory || null,
+        topic: `skr-ticket:${ticketType.id}`,
         permissionOverwrites: overwrites
       });
       const row = new ActionRowBuilder().addComponents(
@@ -370,8 +413,9 @@ client.on("interactionCreate", async interaction => {
       );
       const ticketEmbed = new EmbedBuilder()
         .setColor(0x2583e8)
-        .setDescription(safeText(s.ticketMessage, 4000).replaceAll("{user}", `<@${interaction.user.id}>`));
-      if (s.ticketPanelImage) ticketEmbed.setImage(s.ticketPanelImage);
+        .setTitle(safeText(ticketType.name, 256))
+        .setDescription(`${safeText(ticketType.description, 500)}\n\n${safeText(s.ticketMessage, 3000).replaceAll("{user}", `<@${interaction.user.id}>`)}`);
+      if (ticketType.image || s.ticketPanelImage) ticketEmbed.setImage(ticketType.image || s.ticketPanelImage);
       await channel.send({ embeds: [ticketEmbed], components: [row] });
       await interaction.reply({ content: `تم فتح تذكرتك: ${channel}`, ephemeral: true });
     } catch {
@@ -385,10 +429,15 @@ client.on("interactionCreate", async interaction => {
     }
     const ownerId = interaction.channel.name.slice("ticket-".length);
     const s = settingsFor(interaction.guildId);
+    const ticketTypeId = interaction.channel.topic?.startsWith("skr-ticket:")
+      ? interaction.channel.topic.slice("skr-ticket:".length)
+      : "";
+    const ticketType = s.ticketTypes.find(type => type.id === ticketTypeId);
+    const supportRole = ticketType?.supportRole || s.ticketSupportRole;
     const closeAllowed =
       interaction.user.id === ownerId ||
       interaction.memberPermissions?.has(PermissionFlagsBits.Administrator) ||
-      (s.ticketSupportRole && interaction.member?.roles?.cache?.has(s.ticketSupportRole));
+      (supportRole && interaction.member?.roles?.cache?.has(supportRole));
     if (!closeAllowed) {
       return interaction.reply({ content: "ليس لديك صلاحية إغلاق هذه التذكرة.", ephemeral: true });
     }
@@ -403,6 +452,50 @@ app.get("/api/status", (req, res) => res.json({
   botName: client.user?.tag || null,
   botId: client.user?.id || null
 }));
+
+const uploadAttempts = new Map();
+app.post("/api/uploads", express.json({ limit: "6mb" }), async (req, res) => {
+  const now = Date.now();
+  const ip = req.ip || req.socket.remoteAddress || "unknown";
+  const recent = (uploadAttempts.get(ip) || []).filter(timestamp => now - timestamp < 60 * 60 * 1000);
+  if (recent.length >= 10) return res.status(429).json({ error: "وصلت لحد رفع الصور، حاول لاحقًا." });
+  recent.push(now);
+  uploadAttempts.set(ip, recent);
+  if (uploadAttempts.size > 1000) {
+    for (const [address, timestamps] of uploadAttempts) {
+      if (!timestamps.some(timestamp => now - timestamp < 60 * 60 * 1000)) uploadAttempts.delete(address);
+    }
+  }
+
+  const dataUrl = req.body?.data;
+  const match = typeof dataUrl === "string"
+    ? dataUrl.match(/^data:image\/(?:png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/)
+    : null;
+  if (!match) return res.status(400).json({ error: "ارفع صورة PNG أو JPG أو WEBP أو GIF فقط." });
+
+  const buffer = Buffer.from(match[1], "base64");
+  if (!buffer.length || buffer.length > 4 * 1024 * 1024) {
+    return res.status(413).json({ error: "حجم الصورة يجب ألا يتجاوز 4 ميجابايت." });
+  }
+  const formats = [
+    { ext: "png", type: "image/png", valid: buffer.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" },
+    { ext: "jpg", type: "image/jpeg", valid: buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff },
+    { ext: "gif", type: "image/gif", valid: buffer.subarray(0, 4).toString() === "GIF8" },
+    { ext: "webp", type: "image/webp", valid: buffer.subarray(0, 4).toString() === "RIFF" && buffer.subarray(8, 12).toString() === "WEBP" }
+  ];
+  const format = formats.find(item => item.valid);
+  if (!format) return res.status(400).json({ error: "محتوى الملف لا يطابق صيغة صورة مدعومة." });
+
+  try {
+    const filename = `${randomUUID()}.${format.ext}`;
+    await fs.promises.writeFile(path.join(UPLOAD_DIR, filename), buffer, { flag: "wx" });
+    const baseUrl = (process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "");
+    res.status(201).json({ url: `${baseUrl}/uploads/${filename}`, type: format.type });
+  } catch (error) {
+    console.error("Image upload failed:", error.message);
+    res.status(500).json({ error: "تعذر حفظ الصورة. تحقق من مساحة التخزين." });
+  }
+});
 
 app.get("/api/guilds", (req, res) => {
   const guilds = client.guilds.cache.map(guild => ({
@@ -470,6 +563,37 @@ app.put("/api/settings/:guildId", (req, res) => {
         reply: safeText(item?.reply, 1800)
       })).filter(item => item.trigger && item.reply)
     : [];
+  const typeIds = new Set();
+  const ticketTypes = Array.isArray(current.ticketTypes) ? current.ticketTypes.slice(0, 25) : [];
+  if (ticketTypes.some(type => !type || typeof type !== "object" || Array.isArray(type))) {
+    return res.status(400).json({ error: "أحد خيارات التذاكر غير صالح." });
+  }
+  if (ticketTypes.some(type => safeImageUrl(type.image) === null)) {
+    return res.status(400).json({ error: "صورة أحد خيارات التذاكر يجب أن تكون رابط HTTPS." });
+  }
+  if (ticketTypes.some(type =>
+    (type.category && !/^\d{15,25}$/.test(String(type.category))) ||
+    (type.supportRole && !/^\d{15,25}$/.test(String(type.supportRole)))
+  )) {
+    return res.status(400).json({ error: "تصنيف أو رتبة أحد خيارات التذاكر غير صالح." });
+  }
+  current.ticketTypes = ticketTypes.map((type, index) => {
+    const image = safeImageUrl(type?.image);
+    let id = safeText(type?.id, 64);
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id) || typeIds.has(id)) id = randomUUID();
+    typeIds.add(id);
+    return {
+      id,
+      name: safeText(type?.name, 80).trim() || `تذكرة ${index + 1}`,
+      description: safeText(type?.description, 200),
+      category: safeText(type?.category, 25),
+      supportRole: safeText(type?.supportRole, 25),
+      image
+    };
+  });
+  if (current.ticketTypes.length === 0) {
+    return res.status(400).json({ error: "أضف خيار تذكرة واحدًا على الأقل." });
+  }
   save();
   res.json({ ok: true, settings: current });
 });

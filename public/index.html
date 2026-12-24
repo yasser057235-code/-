@@ -39,6 +39,10 @@
     .check{border-bottom-color:#ffffff0d}.muted{color:#9ba6bf}.small{color:#8792aa}
     .image-preview{display:block;max-width:min(100%,420px);max-height:190px;object-fit:cover;border-radius:12px;border:1px solid #ffffff1c;margin-top:7px}
     .notice{border-color:#805ddc55;background:linear-gradient(125deg,#382c6338,#151927)}
+    .ticket-type-card{border:1px solid #ffffff16;border-radius:15px;background:linear-gradient(145deg,#181e2d,#111622);padding:18px;margin:14px 0}
+    .ticket-type-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.ticket-type-head h4{margin:0}
+    .upload-control{max-width:100%;padding:9px!important;background:#171d2b!important;border-style:dashed!important}
+    .upload-status{display:block;min-height:18px}.danger{background:#713545!important;box-shadow:none!important}
     @media(max-width:760px){.side{width:100%;padding:14px 12px}.navs{display:flex;gap:5px}.nav{padding:10px 12px}.main{width:100%;padding:19px 14px}.top{padding-bottom:14px}.cards{grid-template-columns:1fr 1fr}}
     @media(max-width:430px){.cards{grid-template-columns:1fr}}
   </style>
@@ -109,19 +113,43 @@
     const opts=channels.filter(c=>c.type!==4);
     return `<select id="${key}"><option value="">اختر روم</option>${opts.map(c=>`<option value="${c.id}" ${settings[key]===c.id?"selected":""}>#${esc(c.name)}</option>`).join("")}</select>`;
   }
-  function categorySelect(key){
+  function categorySelect(key,value=settings[key]){
     const opts=channels.filter(c=>c.type===4);
-    return `<select id="${key}"><option value="">بدون تصنيف</option>${opts.map(c=>`<option value="${c.id}" ${settings[key]===c.id?"selected":""}>📁 ${esc(c.name)}</option>`).join("")}</select>`;
+    return `<select id="${key}"><option value="">بدون تصنيف</option>${opts.map(c=>`<option value="${c.id}" ${value===c.id?"selected":""}>📁 ${esc(c.name)}</option>`).join("")}</select>`;
   }
-  function roleSelect(key){
-    return `<select id="${key}"><option value="">اختر رتبة</option>${roles.map(r=>`<option value="${r.id}" ${settings[key]===r.id?"selected":""}>${esc(r.name)}</option>`).join("")}</select>`;
+  function roleSelect(key,value=settings[key]){
+    return `<select id="${key}"><option value="">اختر رتبة</option>${roles.map(r=>`<option value="${r.id}" ${value===r.id?"selected":""}>${esc(r.name)}</option>`).join("")}</select>`;
   }
   function toggle(key,label){return `<label class="check"><input type="checkbox" id="${key}" ${settings[key]?"checked":""}> ${label}</label>`}
   function field(key,label,placeholder=""){return `<div class="field"><label>${label}</label><input id="${key}" value="${esc(settings[key]||"")}" placeholder="${placeholder}"></div>`}
   function area(key,label){return `<div class="field"><label>${label}</label><textarea id="${key}">${esc(settings[key]||"")}</textarea></div>`}
-  function imageField(key,label){
-    const image=settings[key]||"";
-    return `<div class="field"><label>${label}</label><input id="${key}" type="url" inputmode="url" placeholder="https://..." value="${esc(image)}" oninput="previewImage('${key}')"><div class="small">استخدم رابط صورة HTTPS، مثل رابط صورة مرفوعة إلى Discord.</div><img id="preview-${key}" class="image-preview ${image?"":"hidden"}" src="${esc(image)}" alt="معاينة الصورة"></div>`;
+  function imageField(key,label,value=settings[key]||""){
+    const image=value||"";
+    return `<div class="field"><label>${label}</label><input id="${key}" type="url" inputmode="url" placeholder="رابط HTTPS أو ارفع من جهازك" value="${esc(image)}" oninput="previewImage('${key}')"><input class="upload-control" type="file" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="رفع صورة من الجهاز" onchange="uploadImage(event,'${key}')"><span id="uploadStatus-${key}" class="small upload-status">PNG أو JPG أو WEBP أو GIF، حتى 4 ميجابايت</span><img id="preview-${key}" class="image-preview ${image?"":"hidden"}" src="${esc(image)}" alt="معاينة الصورة"></div>`;
+  }
+  async function uploadImage(event,key){
+    const file=event.target.files?.[0];
+    if(!file)return;
+    const status=$("uploadStatus-"+key);
+    if(!["image/png","image/jpeg","image/webp","image/gif"].includes(file.type)||file.size>4*1024*1024){
+      status.textContent="اختر صورة PNG/JPG/WEBP/GIF بحجم لا يتجاوز 4 ميجابايت.";
+      event.target.value="";
+      return;
+    }
+    status.textContent="جارٍ رفع الصورة...";
+    try{
+      const data=await new Promise((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onload=()=>resolve(reader.result);
+        reader.onerror=()=>reject(new Error("تعذر قراءة الملف من الجهاز."));
+        reader.readAsDataURL(file);
+      });
+      const result=await api("/api/uploads",{method:"POST",body:JSON.stringify({data})});
+      $(key).value=result.url;
+      previewImage(key);
+      status.textContent="تم رفع الصورة ✓";
+    }catch(error){status.textContent=error.message}
+    event.target.value="";
   }
   function previewImage(key){
     const input=$(key), preview=$("preview-"+key);
@@ -129,6 +157,56 @@
     const value=input.value.trim();
     preview.classList.toggle("hidden",!/^https:\/\//i.test(value));
     if(/^https:\/\//i.test(value))preview.src=value;
+  }
+  function ticketTypeCard(type,index){
+    const id=type.id;
+    const imageKey=`ticketTypeImage-${id}`;
+    return `<section class="ticket-type-card" data-ticket-type="${esc(id)}">
+      <div class="ticket-type-head"><h4>نوع التذكرة ${index+1}</h4><button class="danger" type="button" onclick="removeTicketType('${esc(id)}')">حذف الخيار</button></div>
+      <div class="grid">
+        <div class="field"><label>اسم الخيار على الزر</label><input data-ticket-name maxlength="80" value="${esc(type.name||"")}"></div>
+        <div class="field"><label>وصف الخيار</label><input data-ticket-description maxlength="200" value="${esc(type.description||"")}"></div>
+        <div class="field"><label>تصنيف هذا النوع</label>${categorySelect(`ticketCategory-${id}`,type.category)}</div>
+        <div class="field"><label>رتبة الدعم لهذا النوع</label>${roleSelect(`ticketRole-${id}`,type.supportRole)}</div>
+      </div>
+      ${imageField(imageKey,"صورة خاصة بهذا الخيار (اختياري)",type.image)}
+    </section>`;
+  }
+  function collectTicketTypes(){
+    return [...document.querySelectorAll("[data-ticket-type]")].map(card=>{
+      const id=card.dataset.ticketType;
+      return {
+        id,
+        name:card.querySelector("[data-ticket-name]").value,
+        description:card.querySelector("[data-ticket-description]").value,
+        category:$(`ticketCategory-${id}`).value,
+        supportRole:$(`ticketRole-${id}`).value,
+        image:$( `ticketTypeImage-${id}`).value
+      };
+    });
+  }
+  function preserveTicketEditor(){
+    settings.ticketPanelTitle=$("ticketPanelTitle")?.value??settings.ticketPanelTitle;
+    settings.ticketPanelDescription=$("ticketPanelDescription")?.value??settings.ticketPanelDescription;
+    settings.ticketPanelImage=$("ticketPanelImage")?.value??settings.ticketPanelImage;
+    settings.ticketMessage=$("ticketMessage")?.value??settings.ticketMessage;
+    settings.ticketTypes=collectTicketTypes();
+  }
+  function addTicketType(){
+    preserveTicketEditor();
+    const types=settings.ticketTypes;
+    if(types.length>=25)return alert("الحد الأقصى 25 خيار تذكرة.");
+    const id=crypto.randomUUID?.()||`type-${Date.now()}-${Math.floor(Math.random()*100000)}`;
+    types.push({id,name:"خيار جديد",description:"",category:"",supportRole:"",image:""});
+    settings.ticketTypes=types;
+    render();
+  }
+  function removeTicketType(id){
+    preserveTicketEditor();
+    const types=settings.ticketTypes;
+    if(types.length<=1)return alert("يجب إبقاء خيار تذكرة واحد على الأقل.");
+    settings.ticketTypes=types.filter(type=>type.id!==id);
+    render();
   }
   function render(){
     $("pageTitle").textContent=sections.find(x=>x[0]===current)?.[1]||"SKR";
@@ -138,7 +216,7 @@
     if(current==="protection") c=`<div class="panel"><h3>حماية المحادثات</h3>${toggle("antiLinks","منع جميع الروابط")}${toggle("antiInvites","منع الدعوات")}${toggle("antiSpam","منع السبام")}${field("spamLimit","حد السبام","5")}${toggle("antiBadWords","منع الكلمات المسيئة")}${area("badWordsText","الكلمات الممنوعة — افصل بينها بفاصلة")}</div><div class="panel"><h3>حماية السيرفر</h3>${toggle("antiBotJoin","منع البوتات غير المسموح بها")}${area("allowedBotIdsText","معرّفات البوتات المسموح بها")}${toggle("protectChannels","حماية الرومات")}${toggle("protectMassActions","حماية من الحظر والطرد الجماعي")}</div>`;
     if(current==="moderation") c=`<div class="panel"><h3>أوامر الإشراف</h3><p class="muted">الأوامر المتاحة: /ban /kick /timeout /clear /ticket-panel</p></div>`;
     if(current==="welcome") c=`<div class="panel"><h3>رسائل الترحيب والمغادرة</h3><p class="muted">أضف صورة اختيارية برسالة ترحيب أو مغادرة مميزة. المتغيرات: {user} و {username} و {server}.</p>${toggle("welcomeEnabled","تفعيل الترحيب")}<label>روم الترحيب</label>${chSelect("welcomeChannel")}${area("welcomeMessage","رسالة الترحيب")}${imageField("welcomeImage","رابط صورة الترحيب")}${toggle("leaveEnabled","تفعيل رسالة المغادرة")}<label>روم المغادرة</label>${chSelect("leaveChannel")}${area("leaveMessage","رسالة المغادرة (استخدم {username})")}${imageField("leaveImage","رابط صورة المغادرة")}</div>`;
-    if(current==="tickets") c=`<div class="panel"><h3>نظام التذاكر</h3><p class="muted">جهّز لوحة الدعم، اختر تصنيف التذاكر ورتبة الفريق، ثم استخدم الأمر /ticket-panel لإرسالها.</p>${toggle("ticketsEnabled","تفعيل فتح التذاكر")}<label>تصنيف التذاكر</label>${categorySelect("ticketCategory")}<label>رتبة فريق الدعم</label>${roleSelect("ticketSupportRole")}<div class="grid"><div class="field"><label>عنوان لوحة التذاكر</label><input id="ticketPanelTitle" value="${esc(settings.ticketPanelTitle||"")}"></div><div class="field"><label>وصف لوحة التذاكر</label><textarea id="ticketPanelDescription">${esc(settings.ticketPanelDescription||"")}</textarea></div></div>${imageField("ticketPanelImage","صورة لوحة التذاكر والرسالة الترحيبية")}${area("ticketMessage","رسالة الترحيب داخل التذكرة (استخدم {user})")}</div>`;
+    if(current==="tickets") c=`<div class="panel"><h3>مركز التذاكر</h3><p class="muted">أنشئ حتى 25 نوعًا مختلفًا، ولكل نوع تصنيف ورتبة دعم وصورة. بعد الحفظ استخدم /ticket-panel لإرسال الأزرار إلى الروم.</p>${toggle("ticketsEnabled","تفعيل فتح التذاكر")}<div class="grid"><div class="field"><label>عنوان اللوحة</label><input id="ticketPanelTitle" value="${esc(settings.ticketPanelTitle||"")}"></div><div class="field"><label>وصف اللوحة</label><textarea id="ticketPanelDescription">${esc(settings.ticketPanelDescription||"")}</textarea></div></div>${imageField("ticketPanelImage","الصورة الرئيسية للوحة")}${area("ticketMessage","رسالة الترحيب داخل التذكرة (استخدم {user})")}<div class="ticket-type-head"><h3>خيارات فتح التذكرة</h3><button type="button" onclick="addTicketType()">＋ إضافة خيار</button></div><div id="ticketTypes">${(settings.ticketTypes||[]).map(ticketTypeCard).join("")}</div></div>`;
     if(current==="logs") c=`<div class="panel"><h3>السجلات</h3>${toggle("logsEnabled","تفعيل السجلات")}<label>روم السجلات</label>${chSelect("logsChannel")}</div>`;
     if(current==="auto") c=`<div class="panel"><h3>الردود التلقائية</h3>${toggle("autoResponseEnabled","تفعيل الردود")}<textarea id="autoResponses" placeholder="الكلمة|الرد">${(settings.autoResponses||[]).map(x=>`${x.trigger}|${x.reply}`).join("\n")}</textarea></div>`;
     if(current==="roles") c=`<div class="panel"><h3>الرتبة التلقائية</h3>${toggle("autoRoleEnabled","إعطاء رتبة عند الدخول")}<label>الرتبة</label>${roleSelect("autoRoleId")}</div>`;
@@ -165,6 +243,7 @@
     if($("autoResponses")) body.autoResponses=$("autoResponses").value.split("\n").map(line=>{
       const i=line.indexOf("|");return i<0?null:{trigger:line.slice(0,i).trim(),reply:line.slice(i+1).trim()};
     }).filter(x=>x&&x.trigger&&x.reply);
+    if(current==="tickets")body.ticketTypes=collectTicketTypes();
     try{
       await api("/api/settings/"+id,{method:"PUT",body:JSON.stringify(body)});
       settings=await api("/api/settings/"+id);$("saveMsg").textContent="تم الحفظ ✓";
