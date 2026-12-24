@@ -137,7 +137,8 @@ async function findAuditEntry(guild, action, targetId) {
 }
 
 async function syncApplicationCommands(guildId) {
-    if (!client.isReady() || !client.user) return;
+  if (!client.isReady() || !client.user) return;
+  try {
     const settings = settingsFor(guildId);
     const builtIns = [
       new SlashCommandBuilder().setName("ban").setDescription("حظر عضو").addUserOption(option =>
@@ -169,31 +170,36 @@ async function syncApplicationCommands(guildId) {
       .map(command => new SlashCommandBuilder()
         .setName(command.name)
         .setDescription(safeText(command.description || "أمر مخصص", 100)));
-    try {
-      const rest = new REST({ version: "10" }).setToken(process.env.DISCORD_TOKEN);
-      const guild = client.guilds.cache.get(guildId);
-      if (guild) {
-        await rest.put(Routes.applicationGuildCommands(client.user.id, guildId), {
-          body: [...builtIns, ...custom].map(command =>
-            command.setDefaultMemberPermissions(PermissionFlagsBits.Administrator).toJSON()
-          )
-        });
-      }
-    } catch (error) {
-      console.error("Guild command sync failed:", error.message);
+    const rest = new REST({ version: "10" }).setToken(process.env.DISCORD_TOKEN);
+    const guild = client.guilds.cache.get(guildId);
+    if (guild) {
+      await rest.put(Routes.applicationGuildCommands(client.user.id, guildId), {
+        body: [...builtIns, ...custom].map(command =>
+          command.setDefaultMemberPermissions(PermissionFlagsBits.Administrator).toJSON()
+        )
+      });
     }
+  } catch (error) {
+    console.error("Guild command sync failed:", error.message);
   }
+}
 
 client.once("ready", async () => {
   console.log(`SKR ready as ${client.user.tag}`);
-  for (const guild of client.guilds.cache.values()) {
-    await syncApplicationCommands(guild.id);
+  try {
+    for (const guild of client.guilds.cache.values()) {
+      await syncApplicationCommands(guild.id);
+    }
+    console.log("Slash commands registered");
+  } catch (error) {
+    console.error("Ready-time command sync failed:", error.message);
   }
-  console.log("Slash commands registered");
 });
 
 client.on("guildCreate", async guild => {
-  await syncApplicationCommands(guild.id);
+  await syncApplicationCommands(guild.id).catch(error =>
+    console.error("New-guild command sync failed:", error.message)
+  );
 });
 
 client.on("guildMemberAdd", async member => {
