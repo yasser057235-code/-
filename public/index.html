@@ -3,7 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>SKR Dashboard</title>
+  <meta name="theme-color" content="#080b12">
+  <meta name="description" content="لوحة تحكم بوت SKR لسيرفرات Discord">
+  <title>SKR | لوحة التحكم</title>
   <style>
     :root{--bg:#080d18;--side:#0d1729;--panel:#101c30;--line:#203653;--blue:#2583e8;--txt:#eaf1ff;--muted:#91a4c1}
     *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font-family:Arial,Tahoma,sans-serif}
@@ -21,29 +23,31 @@
     @media(max-width:760px){.layout{display:block}.side{width:100%;padding:12px;border-left:0;border-bottom:1px solid var(--line)}.navs{display:flex;overflow:auto;gap:5px}.nav{white-space:nowrap;width:auto;min-width:max-content}.logo{display:inline-block}.sub{display:inline-block}.main{padding:15px}.grid{grid-template-columns:1fr}.cards{grid-template-columns:1fr 1fr}.top h1{font-size:20px}}
   </style>
   <style>
-    :root{--bg:#090b12;--side:#10131e;--panel:#141927;--line:#252c40;--blue:#8b6cff;--txt:#f4f3ff;--muted:#9ca5bc}
-    body{background:radial-gradient(ellipse at 85% -15%,#29204b 0,transparent 38%),radial-gradient(ellipse at 0 100%,#111c35 0,transparent 35%),var(--bg);font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif}
-    .side{width:274px;background:rgba(13,16,27,.9);border-left:1px solid rgba(255,255,255,.07);padding:26px 17px;backdrop-filter:blur(18px)}
-    .logo{display:inline-flex;align-items:center;justify-content:center;width:47px;height:47px;margin:0 9px 10px;border-radius:16px;background:linear-gradient(145deg,#9b72ff,#5a6bff);color:white;letter-spacing:1px;box-shadow:0 9px 28px #795eff40}
+    :root{--bg:#080b12;--side:#0c121c;--panel:#101722;--line:#202c3c;--blue:#398bff;--cyan:#75c8ff;--txt:#f4f7fb;--muted:#a6b2c2}
+    body{background:radial-gradient(ellipse at 50% -15%,#15315a 0,transparent 45%),var(--bg);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;line-height:1.7}
+    .side{position:sticky;top:0;height:100vh;overflow-y:auto;width:274px;background:#080b12e8;border-left:1px solid #1b2635;padding:24px 16px;backdrop-filter:blur(14px)}
+    .logo{display:inline-flex;align-items:center;justify-content:center;width:47px;height:47px;margin:0 9px 10px;border-radius:15px;background:linear-gradient(145deg,#398bff,#2460c7);color:white;letter-spacing:1px;box-shadow:0 8px 25px #1467d733}
     .sub{margin:0 10px 29px;letter-spacing:1.6px;font-size:10px;color:#78839e}
     .navs{display:grid;gap:5px}.nav{position:relative;text-align:right;border-radius:10px;padding:12px 13px;color:#aab2c7;transition:.18s}
-    .nav:hover{background:#ffffff0b;border-color:transparent;color:#fff}.nav.active{background:linear-gradient(90deg,#8065ff28,#8065ff08);border-color:#9078ff45;color:#d9d0ff}
+    .nav:hover{background:#ffffff0b;border-color:transparent;color:#fff}.nav.active{background:linear-gradient(90deg,#398bff2d,#398bff08);border-color:#398bff55;color:#b9d9ff}
     .main{max-width:1500px;width:calc(100% - 274px);margin-inline:auto;padding:34px clamp(18px,4vw,58px)}
     .top{padding:4px 0 19px;border-bottom:1px solid #ffffff12;margin-bottom:23px}.top h1{font-size:27px;letter-spacing:-.5px}
-    .panel{background:linear-gradient(145deg,#171c2b,#111622);border:1px solid #ffffff12;border-radius:17px;padding:22px;box-shadow:0 12px 34px #0002}
+    .panel{background:linear-gradient(145deg,#111b29,#0c121b);border:1px solid var(--line);border-radius:18px;padding:22px;box-shadow:0 12px 34px #0002}
     input,select,textarea{background:#0c111d;border-color:#ffffff16;border-radius:10px;padding:13px 14px;outline:none;transition:border-color .18s,box-shadow .18s}
-    input:focus,select:focus,textarea:focus{border-color:#927bff;box-shadow:0 0 0 3px #927bff1c}
-    button{border-radius:10px;background:linear-gradient(135deg,#9a76ff,#6f66ff);box-shadow:0 6px 18px #795eff2a;transition:transform .16s,filter .16s}
+    input:focus,select:focus,textarea:focus{border-color:#398bff;box-shadow:0 0 0 3px #398bff1c}
+    button{border-radius:10px;background:linear-gradient(135deg,#398bff,#2460c7);box-shadow:0 6px 18px #1467d733;transition:transform .16s,filter .16s}
     button:hover{filter:brightness(1.09);transform:translateY(-1px)}button.secondary{background:#252b3d;box-shadow:none}
     .cards{gap:15px}.cards .panel{min-height:112px}.metric{font-size:25px}
     .check{border-bottom-color:#ffffff0d}.muted{color:#9ba6bf}.small{color:#8792aa}
     .image-preview{display:block;max-width:min(100%,420px);max-height:190px;object-fit:cover;border-radius:12px;border:1px solid #ffffff1c;margin-top:7px}
-    .notice{border-color:#805ddc55;background:linear-gradient(125deg,#382c6338,#151927)}
-    .ticket-type-card{border:1px solid #ffffff16;border-radius:15px;background:linear-gradient(145deg,#181e2d,#111622);padding:18px;margin:14px 0}
+    .notice{border-color:#294a70;background:linear-gradient(120deg,#10284a,#101722 70%)}
+    .ticket-type-card{border:1px solid var(--line);border-radius:15px;background:linear-gradient(145deg,#111b29,#0c121b);padding:18px;margin:14px 0}
     .ticket-type-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.ticket-type-head h4{margin:0}
-    .upload-control{max-width:100%;padding:9px!important;background:#171d2b!important;border-style:dashed!important}
+    .upload-control{max-width:100%;padding:9px!important;background:#0e1622!important;border:1px dashed #2b3b50!important}
+    .upload-button{display:inline-flex;align-items:center;gap:8px;margin:8px 0;padding:10px 15px;border:1px solid #2b3b50;border-radius:12px;background:#111a28;color:#d8eaff;font-weight:700;cursor:pointer}
+    .upload-button:hover{border-color:#398bff;color:#fff}
     .upload-status{display:block;min-height:18px}.danger{background:#713545!important;box-shadow:none!important}
-    @media(max-width:760px){.side{width:100%;padding:14px 12px}.navs{display:flex;gap:5px}.nav{padding:10px 12px}.main{width:100%;padding:19px 14px}.top{padding-bottom:14px}.cards{grid-template-columns:1fr 1fr}}
+    @media(max-width:760px){.side{position:relative;top:auto;height:auto;overflow:visible;width:100%;padding:14px 12px}.navs{display:flex;gap:5px}.nav{padding:10px 12px}.main{width:100%;padding:19px 14px}.top{padding-bottom:14px}.cards{grid-template-columns:1fr 1fr}}
     @media(max-width:430px){.cards{grid-template-columns:1fr}}
   </style>
 </head>
@@ -125,7 +129,7 @@
   function area(key,label){return `<div class="field"><label>${label}</label><textarea id="${key}">${esc(settings[key]||"")}</textarea></div>`}
   function imageField(key,label,value=settings[key]||""){
     const image=value||"";
-    return `<div class="field"><label>${label}</label><input id="${key}" type="url" inputmode="url" placeholder="رابط HTTPS أو ارفع من جهازك" value="${esc(image)}" oninput="previewImage('${key}')"><input class="upload-control" type="file" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="رفع صورة من الجهاز" onchange="uploadImage(event,'${key}')"><span id="uploadStatus-${key}" class="small upload-status">PNG أو JPG أو WEBP أو GIF، حتى 4 ميجابايت</span><img id="preview-${key}" class="image-preview ${image?"":"hidden"}" src="${esc(image)}" alt="معاينة الصورة"></div>`;
+    return `<div class="field"><label>${label}</label><input id="${key}" type="hidden" value="${esc(image)}"><label class="upload-button">🖼️ اختيار صورة من الألبوم أو الملفات<input class="hidden" type="file" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="اختيار صورة من الجهاز" onchange="uploadImage(event,'${key}')"></label><button type="button" class="secondary" onclick="clearImage('${key}')">إزالة الصورة</button><span id="uploadStatus-${key}" class="small upload-status">PNG أو JPG أو WEBP أو GIF، حتى 4 ميجابايت</span><img id="preview-${key}" class="image-preview ${image?"":"hidden"}" src="${esc(image)}" alt="معاينة الصورة"></div>`;
   }
   async function uploadImage(event,key){
     const file=event.target.files?.[0];
@@ -157,6 +161,11 @@
     const value=input.value.trim();
     preview.classList.toggle("hidden",!/^https:\/\//i.test(value));
     if(/^https:\/\//i.test(value))preview.src=value;
+  }
+  function clearImage(key){
+    $(key).value="";
+    $("preview-"+key)?.classList.add("hidden");
+    $("uploadStatus-"+key).textContent="تمت إزالة الصورة؛ احفظ الإعدادات للتأكيد.";
   }
   function ticketTypeCard(type,index){
     const id=type.id;
