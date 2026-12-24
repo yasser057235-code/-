@@ -41,7 +41,7 @@ function defaultSettings() {
     protectChannels: true, protectMassActions: true,
     autoRoleEnabled: false, autoRoleId: "",
     autoResponseEnabled: false, autoResponses: [],
-    autoLineEnabled: false, autoLineChannel: "", autoLineText: "━━━━━━━━━━━━━━━━",
+    autoLineEnabled: false, autoLineChannel: "", autoLineText: "", autoLineImage: "",
     autoReactEnabled: false, autoReactChannel: "", autoReactEmoji: "💙",
     logsEnabled: false, logsChannel: "",
     ticketsEnabled: false, ticketCategory: "", ticketSupportRole: "",
@@ -260,8 +260,10 @@ client.on("messageCreate", async message => {
     );
     if (match) await message.reply(safeText(match.reply, 1800)).catch(() => {});
   }
-  if (s.autoLineEnabled && s.autoLineChannel === message.channel.id && s.autoLineText) {
-    await message.channel.send(safeText(s.autoLineText, 300)).catch(() => {});
+  if (s.autoLineEnabled && s.autoLineChannel === message.channel.id && s.autoLineImage) {
+    await message.channel.send({
+      embeds: [new EmbedBuilder().setImage(s.autoLineImage)]
+    }).catch(error => console.error("Auto image failed:", error.message));
   }
   if (s.autoReactEnabled && s.autoReactChannel === message.channel.id && s.autoReactEmoji) {
     await message.react(s.autoReactEmoji).catch(() => {});
@@ -521,7 +523,7 @@ app.put("/api/settings/:guildId", (req, res) => {
   const current = settingsFor(guildId);
   const body = req.body || {};
   const defaults = defaultSettings();
-  const imageFields = ["welcomeImage", "leaveImage", "ticketPanelImage", "imageRelayImage"];
+  const imageFields = ["welcomeImage", "leaveImage", "ticketPanelImage", "imageRelayImage", "autoLineImage"];
   for (const field of imageFields) {
     if (field in body && safeImageUrl(body[field]) === null) {
       return res.status(400).json({ error: `${field} يجب أن يكون رابط صورة يبدأ بـ HTTPS.` });

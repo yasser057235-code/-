@@ -67,10 +67,6 @@
           <span class="status" id="botStatus">جاري الاتصال...</span>
         </div>
       </div>
-      <div class="panel">
-        <label>اختر السيرفر</label>
-        <select id="guild" onchange="loadSettings()"><option value="">تحميل السيرفرات...</option></select>
-      </div>
       <div id="content"></div>
     </main>
   </div>
@@ -80,10 +76,12 @@
     ["home","⌂ الرئيسية"],["general","⚙ الإعدادات العامة"],["protection","🛡 الحماية"],
     ["moderation","🔨 الإشراف"],["welcome","👋 الترحيب والمغادرة"],["tickets","🎫 التذاكر"],
     ["logs","📋 السجلات"],["auto","🤖 الردود التلقائية"],["roles","🎭 الرتب التلقائية"],
-    ["line","➖ التلقائي"],["react","💙 التفاعل التلقائي"],["imageRelay","🖼️ إرسال الصور"],["levels","📈 المستويات"],
+    ["line","🖼️ الصورة التلقائية"],["react","💙 التفاعل التلقائي"],["imageRelay","🖼️ إرسال الصور"],["levels","📈 المستويات"],
     ["selfroles","✨ الرتب الذاتية"],["password","🔑 كلمة مرور المالك"]
   ];
   let current="home", settings={}, channels=[], roles=[];
+  let guildId="";
+  let guildName="";
   const $=id=>document.getElementById(id);
   async function api(url,opts={}){
     const r=await fetch(url,{headers:{"Content-Type":"application/json"},...opts});
@@ -98,15 +96,24 @@
     $("botStatus").textContent=status.botReady?"● البوت متصل":"● البوت غير متصل";
     window.BOT_ID=status.botId||"";
     const gs=await api("/api/guilds");
-    $("guild").innerHTML=gs.map(g=>`<option value="${g.id}">${esc(g.name)}</option>`).join("")||'<option value="">لم ينضم البوت لأي سيرفر</option>';
-    if(gs.length) await loadSettings(); else show("home");
+    window.GUILDS=gs;
+    if(gs.length){
+      guildId=gs[0].id;
+      guildName=gs[0].name;
+      await loadSettings(guildId);
+    }else{
+      guildName="";
+      show("home");
+    }
   }
   function inviteBot(){
     if(!window.BOT_ID) return alert("البوت غير متصل أو لم يتم تعيين ID.");
     window.open(`https://discord.com/oauth2/authorize?client_id=${encodeURIComponent(window.BOT_ID)}&permissions=8&scope=bot%20applications.commands`,"_blank");
   }
-  async function loadSettings(){
-    const id=$("guild").value;if(!id)return;
+  async function loadSettings(id=guildId){
+    if(!id)return;
+    guildId=id;
+    guildName=window.GUILDS?.find(g=>g.id===id)?.name||guildName;
     settings=await api("/api/settings/"+id);
     channels=await api("/api/channels/"+id);
     roles=await api("/api/roles/"+id);
@@ -127,6 +134,10 @@
   function toggle(key,label){return `<label class="check"><input type="checkbox" id="${key}" ${settings[key]?"checked":""}> ${label}</label>`}
   function field(key,label,placeholder=""){return `<div class="field"><label>${label}</label><input id="${key}" value="${esc(settings[key]||"")}" placeholder="${placeholder}"></div>`}
   function area(key,label){return `<div class="field"><label>${label}</label><textarea id="${key}">${esc(settings[key]||"")}</textarea></div>`}
+  function guildSelect(){
+    const options=(window.GUILDS||[]);
+    return `<div class="panel"><label>اختر السيرفر</label><select id="guild" onchange="loadSettings(this.value)">${options.map(g=>`<option value="${g.id}" ${g.id===guildId?"selected":""}>${esc(g.name)}</option>`).join("")||'<option value="">لم ينضم البوت لأي سيرفر</option>'}</select></div>`;
+  }
   function imageField(key,label,value=settings[key]||""){
     const image=value||"";
     return `<div class="field"><label>${label}</label><input id="${key}" type="hidden" value="${esc(image)}"><label class="upload-button">🖼️ اختيار صورة من الألبوم أو الملفات<input class="hidden" type="file" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="اختيار صورة من الجهاز" onchange="uploadImage(event,'${key}')"></label><button type="button" class="secondary" onclick="clearImage('${key}')">إزالة الصورة</button><span id="uploadStatus-${key}" class="small upload-status">PNG أو JPG أو WEBP أو GIF، حتى 4 ميجابايت</span><img id="preview-${key}" class="image-preview ${image?"":"hidden"}" src="${esc(image)}" alt="معاينة الصورة"></div>`;
@@ -220,8 +231,8 @@
   function render(){
     $("pageTitle").textContent=sections.find(x=>x[0]===current)?.[1]||"SKR";
     let c="";
-    if(current==="home") c=`<div class="panel notice"><h3>تنبيه: اللوحة عامة</h3><p class="muted">أي شخص لديه هذا الرابط يستطيع مشاهدة السيرفرات وتغيير الإعدادات والتحكم بالبوت. كلمة مرور المالك لا تمنع الوصول إلى اللوحة.</p></div><div class="cards"><div class="panel"><div class="muted">حالة البوت</div><div class="metric">${$("botStatus").textContent.includes("متصل")?"متصل":"غير متصل"}</div></div><div class="panel"><div class="muted">أقسام اللوحة</div><div class="metric">15</div></div><div class="panel"><div class="muted">السيرفر المحدد</div><div class="metric">${$("guild").selectedOptions[0]?.text||"—"}</div></div></div><div class="panel"><h3>مرحباً بك في SKR</h3><p class="muted">إدارة السيرفر، الترحيب، التذاكر، الحماية والرسائل التلقائية من مكان واحد.</p></div>`;
-    if(current==="general") c=`<div class="panel"><h3>الإعدادات العامة</h3>${toggle("protectionEnabled","تفعيل أنظمة الحماية الأساسية")}</div>`;
+    if(current==="home") c=`<div class="panel notice"><h3>تنبيه: اللوحة عامة</h3><p class="muted">أي شخص لديه هذا الرابط يستطيع مشاهدة السيرفرات وتغيير الإعدادات والتحكم بالبوت. كلمة مرور المالك لا تمنع الوصول إلى اللوحة.</p></div><div class="cards"><div class="panel"><div class="muted">حالة البوت</div><div class="metric">${$("botStatus").textContent.includes("متصل")?"متصل":"غير متصل"}</div></div><div class="panel"><div class="muted">أقسام اللوحة</div><div class="metric">15</div></div><div class="panel"><div class="muted">السيرفر المحدد</div><div class="metric">${esc(guildName||"—")}</div></div></div><div class="panel"><h3>مرحباً بك في SKR</h3><p class="muted">إدارة السيرفر، الترحيب، التذاكر، الحماية والرسائل التلقائية من مكان واحد.</p></div>`;
+    if(current==="general") c=`${guildSelect()}<div class="panel"><h3>الإعدادات العامة</h3>${toggle("protectionEnabled","تفعيل أنظمة الحماية الأساسية")}</div>`;
     if(current==="protection") c=`<div class="panel"><h3>حماية المحادثات</h3>${toggle("antiLinks","منع جميع الروابط")}${toggle("antiInvites","منع الدعوات")}${toggle("antiSpam","منع السبام")}${field("spamLimit","حد السبام","5")}${toggle("antiBadWords","منع الكلمات المسيئة")}${area("badWordsText","الكلمات الممنوعة — افصل بينها بفاصلة")}</div><div class="panel"><h3>حماية السيرفر</h3>${toggle("antiBotJoin","منع البوتات غير المسموح بها")}${area("allowedBotIdsText","معرّفات البوتات المسموح بها")}${toggle("protectChannels","حماية الرومات")}${toggle("protectMassActions","حماية من الحظر والطرد الجماعي")}</div>`;
     if(current==="moderation") c=`<div class="panel"><h3>أوامر الإشراف</h3><p class="muted">الأوامر المتاحة: /ban /kick /timeout /clear /ticket-panel</p></div>`;
     if(current==="welcome") c=`<div class="panel"><h3>رسائل الترحيب والمغادرة</h3><p class="muted">أضف صورة اختيارية برسالة ترحيب أو مغادرة مميزة. المتغيرات: {user} و {username} و {server}.</p>${toggle("welcomeEnabled","تفعيل الترحيب")}<label>روم الترحيب</label>${chSelect("welcomeChannel")}${area("welcomeMessage","رسالة الترحيب")}${imageField("welcomeImage","رابط صورة الترحيب")}${toggle("leaveEnabled","تفعيل رسالة المغادرة")}<label>روم المغادرة</label>${chSelect("leaveChannel")}${area("leaveMessage","رسالة المغادرة (استخدم {username})")}${imageField("leaveImage","رابط صورة المغادرة")}</div>`;
@@ -229,7 +240,7 @@
     if(current==="logs") c=`<div class="panel"><h3>السجلات</h3>${toggle("logsEnabled","تفعيل السجلات")}<label>روم السجلات</label>${chSelect("logsChannel")}</div>`;
     if(current==="auto") c=`<div class="panel"><h3>الردود التلقائية</h3>${toggle("autoResponseEnabled","تفعيل الردود")}<textarea id="autoResponses" placeholder="الكلمة|الرد">${(settings.autoResponses||[]).map(x=>`${x.trigger}|${x.reply}`).join("\n")}</textarea></div>`;
     if(current==="roles") c=`<div class="panel"><h3>الرتبة التلقائية</h3>${toggle("autoRoleEnabled","إعطاء رتبة عند الدخول")}<label>الرتبة</label>${roleSelect("autoRoleId")}</div>`;
-    if(current==="line") c=`<div class="panel"><h3>الخط التلقائي</h3>${toggle("autoLineEnabled","تفعيل الخط التلقائي")}<label>الروم</label>${chSelect("autoLineChannel")}${area("autoLineText","نص الخط")}</div>`;
+    if(current==="line") c=`<div class="panel"><h3>صورة تلقائية</h3>${toggle("autoLineEnabled","تفعيل إرسال الصورة بعد كل رسالة")}<label>الروم الذي يُرسل فيه الصورة بعد كل رسالة</label>${chSelect("autoLineChannel")}${imageField("autoLineImage","صورة التلقائي")}</div>`;
     if(current==="react") c=`<div class="panel"><h3>التفاعل التلقائي</h3>${toggle("autoReactEnabled","تفعيل التفاعل")}<label>الروم</label>${chSelect("autoReactChannel")}${field("autoReactEmoji","الإيموجي","💙")}</div>`;
     if(current==="imageRelay") c=`<div class="panel"><h3>إرسال صورة تلقائيًا</h3><p class="muted">عند وصول أي رسالة إلى روم المصدر، ينشر البوت الصورة المختارة في روم الوجهة. رسائل البوت نفسها لا تُشغّل الميزة.</p>${toggle("imageRelayEnabled","تفعيل إرسال الصور")}<label>روم مصدر الرسائل</label>${chSelect("imageRelaySource")}<label>روم إرسال الصورة</label>${chSelect("imageRelayDestination")}${imageField("imageRelayImage","رابط الصورة (HTTPS)")}</div>`;
     if(current==="levels") c=`<div class="panel"><h3>المستويات</h3>${toggle("levelsEnabled","تفعيل احتساب المستويات")}<p class="muted">النسخة الحالية تبدأ احتسابًا داخليًا فقط.</p></div>`;
@@ -241,7 +252,7 @@
     if($("allowedBotIdsText")) $("allowedBotIdsText").value=(settings.allowedBotIds||[]).join(", ");
   }
   async function saveSettings(){
-    const id=$("guild").value;if(!id)return;
+    const id=guildId;if(!id)return;
     const body={};
     for(const k of Object.keys(settings)){
       const el=$(k);
