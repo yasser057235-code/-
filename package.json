@@ -1,0 +1,20 @@
+{
+  "name": "skr-discord-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SKR Discord bot and Arabic dashboard",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "check": "node --check index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "discord.js": "^14.19.3",
+    "express": "^4.21.2",
+    "express-session": "^1.18.1"
+  }
+}
