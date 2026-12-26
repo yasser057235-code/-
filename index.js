@@ -3,7 +3,7 @@ const express = require("express");
 const bcrypt = require("bcryptjs");
 const fs = require("fs");
 const path = require("path");
-const { randomUUID } = require("crypto");
+const { randomUUID, randomBytes } = require("crypto");
 const {
   Client, GatewayIntentBits, Partials, REST, Routes,
   SlashCommandBuilder, PermissionFlagsBits, ChannelType,
@@ -45,6 +45,7 @@ function defaultSettings() {
     autoRoleEnabled: false, autoRoleId: "",
     autoResponseEnabled: false, autoResponses: [],
     autoLineEnabled: false, autoLineChannel: "", autoLineText: "", autoLineImage: "",
+    profileDropEnabled: false, profileDropChannel: "", profileDropType: "mixed",
     autoReactEnabled: false, autoReactChannel: "", autoReactEmoji: "💙",
     logsEnabled: false, logsChannel: "",
     ticketsEnabled: false, ticketCategory: "", ticketSupportRole: "",
@@ -108,6 +109,85 @@ const client = new Client({
 });
 
 const spam = new Map();
+const lastProfileDrop = new Map();
+let profileDropTimer;
+
+function randomProfileSeed() {
+  return randomBytes(8).toString("hex");
+}
+
+function generatedArtUrl(style, seed, background) {
+  const params = new URLSearchParams({
+    seed,
+    size: "512",
+    backgroundColor: background,
+    radius: style === "shapes" ? "0" : "50"
+  });
+  return `https://api.dicebear.com/9.x/${style}/png?${params}`;
+}
+
+function makeProfileEmbeds(type) {
+  const palettes = ["b6e3f4", "c0aede", "ffd5dc", "d1f4c8", "f6d6a8", "a8d8ea"];
+  const palette = palettes[randomBytes(1)[0] % palettes.length];
+  const profileType = type === "mixed"
+    ? ["anime", "art", "couples"][randomBytes(1)[0] % 3]
+    : type;
+  const styles = profileType === "anime"
+    ? ["lorelei", "adventurer"]
+    : profileType === "art"
+      ? ["notionists", "adventurer-neutral", "lorelei"]
+      : ["lorelei", "adventurer"];
+  const count = profileType === "couples" ? 2 : 1;
+  const embeds = [];
+
+  for (let i = 0; i < count; i++) {
+    const style = styles[randomBytes(1)[0] % styles.length];
+    embeds.push(new EmbedBuilder()
+      .setColor(0x398bff)
+      .setTitle(profileType === "couples" ? `طقم كبلز • ${i + 1}` : "بروفايل عشوائي")
+      .setImage(generatedArtUrl(style, randomProfileSeed(), palette))
+      .setFooter({ text: "رسمة رمزية مولّدة تلقائيًا" }));
+  }
+
+  embeds.push(new EmbedBuilder()
+    .setColor(0x398bff)
+    .setTitle("بنر عشوائي")
+    .setImage(generatedArtUrl("shapes", randomProfileSeed(), palette)));
+  return embeds;
+}
+
+async function publishRandomProfile(guild) {
+  const settings = settingsFor(guild.id);
+  if (!settings.profileDropEnabled || !settings.profileDropChannel) return;
+
+  const now = Date.now();
+  if (now - (lastProfileDrop.get(guild.id) || 0) < 55_000) return;
+  lastProfileDrop.set(guild.id, now);
+
+  const channel = guild.channels.cache.get(settings.profileDropChannel);
+  if (!channel?.isTextBased()) {
+    console.warn(`Profile drop channel is unavailable in guild ${guild.id}`);
+    return;
+  }
+  try {
+    await channel.send({ embeds: makeProfileEmbeds(settings.profileDropType) });
+  } catch (error) {
+    console.error(`Profile drop failed in guild ${guild.id}:`, error.message);
+  }
+}
+
+function startProfileDropScheduler() {
+  clearInterval(profileDropTimer);
+  profileDropTimer = setInterval(() => {
+    for (const guild of client.guilds.cache.values()) {
+      publishRandomProfile(guild).catch(error => {
+        console.error(`Profile drop scheduler failed in guild ${guild.id}:`, error.message);
+      });
+    }
+  }, 60_000);
+  profileDropTimer.unref?.();
+}
+
 function fillMessage(template, member) {
   return safeText(template, 1800)
     .replaceAll("{user}", `<@${member.id}>`)
@@ -194,6 +274,7 @@ client.once("ready", async () => {
   } catch (error) {
     console.error("Ready-time command sync failed:", error.message);
   }
+  startProfileDropScheduler();
 });
 
 client.on("guildCreate", async guild => {
@@ -731,6 +812,9 @@ app.put("/api/settings/:guildId", (req, res) => {
         reply: safeText(item?.reply, 1800)
       })).filter(item => item.trigger && item.reply)
     : [];
+  if (!["anime", "art", "couples", "mixed"].includes(current.profileDropType)) {
+    current.profileDropType = "mixed";
+  }
   const typeIds = new Set();
   const ticketTypes = Array.isArray(current.ticketTypes) ? current.ticketTypes.slice(0, 25) : [];
   if (ticketTypes.some(type => !type || typeof type !== "object" || Array.isArray(type))) {
