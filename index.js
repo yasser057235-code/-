@@ -115,47 +115,46 @@ const ticketCounters = new Map();
 const lastProfileDrop = new Map();
 let profileDropTimer;
 
-function randomProfileSeed() {
-  return randomBytes(8).toString("hex");
+function randomRealProfileUrl(type) {
+  let category = type;
+  if (type === "mixed") category = randomBytes(1)[0] % 2 ? "men" : "women";
+  if (type === "couples") category = randomBytes(1)[0] % 2 ? "men" : "women";
+  const index = randomBytes(1)[0] % 100;
+  return `https://randomuser.me/api/portraits/${category}/${index}.jpg`;
 }
 
-function generatedArtUrl(style, seed, background) {
-  const params = new URLSearchParams({
-    seed,
-    size: "512",
-    backgroundColor: background,
-    radius: style === "shapes" ? "0" : "50"
-  });
-  return `https://api.dicebear.com/9.x/${style}/png?${params}`;
+function randomBannerUrl() {
+  const banners = [
+    "photo-1500530855697-b586d89ba3ee",
+    "photo-1470770841072-f978cf4d019e",
+    "photo-1500534314209-a25ddb2bd429",
+    "photo-1519608487953-e999c86e7455",
+    "photo-1493246507139-91e8fad9978e",
+    "photo-1517836357463-d25dfeac3438",
+    "photo-1515886657613-9f3515b0c78f",
+    "photo-1529626455594-4ff0802cfb7e"
+  ];
+  const photo = banners[randomBytes(1)[0] % banners.length];
+  return `https://images.unsplash.com/${photo}?auto=format&fit=crop&w=960&h=540&q=82`;
 }
 
 function makeProfileEmbeds(type) {
-  const palettes = ["b6e3f4", "c0aede", "ffd5dc", "d1f4c8", "f6d6a8", "a8d8ea"];
-  const palette = palettes[randomBytes(1)[0] % palettes.length];
-  const profileType = type === "mixed"
-    ? ["anime", "art", "couples"][randomBytes(1)[0] % 3]
-    : type;
-  const styles = profileType === "anime"
-    ? ["lorelei", "adventurer"]
-    : profileType === "art"
-      ? ["notionists", "adventurer-neutral", "lorelei"]
-      : ["lorelei", "adventurer"];
-  const count = profileType === "couples" ? 2 : 1;
+  const count = type === "couples" ? 2 : 1;
   const embeds = [];
-
   for (let i = 0; i < count; i++) {
-    const style = styles[randomBytes(1)[0] % styles.length];
+    const profileType = type === "couples"
+      ? (i === 0 ? "men" : "women")
+      : type;
     embeds.push(new EmbedBuilder()
       .setColor(0x398bff)
-      .setTitle(profileType === "couples" ? `طقم كبلز • ${i + 1}` : "بروفايل عشوائي")
-      .setImage(generatedArtUrl(style, randomProfileSeed(), palette))
-      .setFooter({ text: "رسمة رمزية مولّدة تلقائيًا" }));
+      .setTitle(type === "couples" ? `طقم كبلز • ${i + 1}` : "صورة بروفايل عشوائية")
+      .setImage(randomRealProfileUrl(profileType))
+      .setFooter({ text: "صورة عن بورتريه رمزي مرخّص للاستخدام" }));
   }
-
   embeds.push(new EmbedBuilder()
     .setColor(0x398bff)
-    .setTitle("بنر عشوائي")
-    .setImage(generatedArtUrl("shapes", randomProfileSeed(), palette)));
+    .setTitle("بنر Discord عشوائي")
+    .setImage(randomBannerUrl()));
   return embeds;
 }
 
@@ -946,7 +945,7 @@ app.put("/api/settings/:guildId", (req, res) => {
         reply: safeText(item?.reply, 1800)
       })).filter(item => item.trigger && item.reply)
     : [];
-  if (!["anime", "art", "couples", "mixed"].includes(current.profileDropType)) {
+  if (!["men", "women", "couples", "mixed"].includes(current.profileDropType)) {
     current.profileDropType = "mixed";
   }
   const typeIds = new Set();
