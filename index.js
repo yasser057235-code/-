@@ -8,7 +8,9 @@ const {
   Client, GatewayIntentBits, Partials, REST, Routes,
   SlashCommandBuilder, PermissionFlagsBits, ChannelType,
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
-  EmbedBuilder, AuditLogEvent
+  EmbedBuilder, AuditLogEvent,
+  ModalBuilder, TextInputBuilder, TextInputStyle,
+  AttachmentBuilder
 } = require("discord.js");
 
 const app = express();
@@ -109,6 +111,7 @@ const client = new Client({
 });
 
 const spam = new Map();
+const ticketCounters = new Map();
 const lastProfileDrop = new Map();
 let profileDropTimer;
 
@@ -578,11 +581,46 @@ client.on("interactionCreate", async interaction => {
       : interaction.customId.slice("skr_ticket:".length);
     const ticketType = s.ticketTypes.find(type => type.id === typeId);
     if (!ticketType) return interaction.reply({ content: "نوع التذكرة غير موجود.", ephemeral: true });
-    const existing = interaction.guild.channels.cache.find(
-      channel => channel.name === `ticket-${interaction.user.id}`
+    const modal = new ModalBuilder()
+      .setCustomId(`skr_ticket_modal:${typeId}`)
+      .setTitle(safeText(ticketType.name, 45));
+    modal.addComponents(
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId("ticket_reason")
+          .setLabel("سبب فتح التذكرة")
+          .setStyle(TextInputStyle.Paragraph)
+          .setRequired(true)
+          .setMaxLength(500)
+          .setPlaceholder("اكتب سبب فتح التذكرة...")
+      ),
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId("ticket_details")
+          .setLabel("تفاصيل إضافية")
+          .setStyle(TextInputStyle.Paragraph)
+          .setRequired(false)
+          .setMaxLength(1000)
+          .setPlaceholder("معلومات تساعد فريق الدعم...")
+      )
+    );
+    await interaction.showModal(modal);
+  }
+
+  if (interaction.isModalSubmit() && interaction.customId.startsWith("skr_ticket_modal:")) {
+    const s = settingsFor(interaction.guildId);
+    const typeId = interaction.customId.slice("skr_ticket_modal:".length);
+    const ticketType = s.ticketTypes.find(type => type.id === typeId);
+    if (!ticketType) return interaction.reply({ content: "نوع التذكرة غير موجود.", ephemeral: true });
+    const existing = interaction.guild.channels.cache.find(channel =>
+      channel.topic?.startsWith("skr-ticket-owner:") &&
+      channel.topic.includes(interaction.user.id)
     );
     if (existing) return interaction.reply({ content: `لديك تذكرة مفتوحة: ${existing}`, ephemeral: true });
-
+    const reason = interaction.fields.getTextInputValue("ticket_reason");
+    const details = interaction.fields.getTextInputValue("ticket_details") || "لا توجد تفاصيل إضافية";
+    const counter = (ticketCounters.get(interaction.guildId) || 1598) + 1;
+    ticketCounters.set(interaction.guildId, counter);
     try {
       const overwrites = [
         { id: interaction.guild.id, deny: [PermissionFlagsBits.ViewChannel] },
@@ -600,21 +638,38 @@ client.on("interactionCreate", async interaction => {
         });
       }
       const channel = await interaction.guild.channels.create({
-        name: `ticket-${interaction.user.id}`,
+        name: `ticket-${counter}`,
         type: ChannelType.GuildText,
         parent: ticketType.category || s.ticketCategory || null,
-        topic: `skr-ticket:${ticketType.id}`,
+        topic: `skr-ticket:${ticketType.id}|skr-ticket-owner:${interaction.user.id}`,
         permissionOverwrites: overwrites
       });
-      const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId("skr_close_ticket").setLabel("إغلاق التذكرة").setStyle(ButtonStyle.Danger)
+      const row1 = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId("skr_claim_ticket").setLabel("استلام").setEmoji("📥").setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId("skr_close_ticket").setLabel("إغلاق").setEmoji("🔒").setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId("skr_delete_ticket").setLabel("حذف").setEmoji("🗑").setStyle(ButtonStyle.Danger)
+      );
+      const row2 = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId("skr_add_person").setLabel("إضافة شخص").setEmoji("👤").setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId("skr_remind_ticket").setLabel("تذكير").setEmoji("🔔").setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId("skr_save_ticket").setLabel("حفظ المذكرة").setEmoji("📄").setStyle(ButtonStyle.Primary)
       );
       const ticketEmbed = new EmbedBuilder()
-        .setColor(0x2583e8)
-        .setTitle(safeText(ticketType.name, 256))
-        .setDescription(`${safeText(ticketType.description, 500)}\n\n${safeText(s.ticketMessage, 3000).replaceAll("{user}", `<@${interaction.user.id}>`)}`);
-      if (ticketType.image || s.ticketPanelImage) ticketEmbed.setImage(ticketType.image || s.ticketPanelImage);
-      await channel.send({ embeds: [ticketEmbed], components: [row] });
+        .setColor(0x398bff)
+        .setTitle(`Welcome to #${channel.name}`)
+        .setDescription(`This is the start of the <#${channel.id}> private channel.`)
+        .addFields(
+          { name: "معلومات التذكرة", value: [
+            `سبب فتح التذكرة: ${safeText(reason, 500)}`,
+            `تفاصيل إضافية: ${safeText(details, 1000)}`,
+            `رقم التذكرة: ${counter}`
+          ].join("\n"), inline: false },
+          { name: "صاحب التذكرة", value: `${interaction.user}`, inline: true }
+        )
+        .setThumbnail(interaction.user.displayAvatarURL({ size: 128 }))
+        .setFooter({ text: `${ticketType.name} • ${interaction.guild.name}` })
+        .setTimestamp();
+      await channel.send({ content: `${interaction.user}`, embeds: [ticketEmbed], components: [row1, row2] });
       await interaction.reply({ content: `تم فتح تذكرتك: ${channel}`, ephemeral: true });
     } catch {
       await interaction.reply({ content: "تعذر فتح التذكرة.", ephemeral: true });
@@ -625,11 +680,10 @@ client.on("interactionCreate", async interaction => {
     if (!interaction.channel?.name?.startsWith("ticket-")) {
       return interaction.reply({ content: "هذا ليس روم تذكرة.", ephemeral: true });
     }
-    const ownerId = interaction.channel.name.slice("ticket-".length);
     const s = settingsFor(interaction.guildId);
-    const ticketTypeId = interaction.channel.topic?.startsWith("skr-ticket:")
-      ? interaction.channel.topic.slice("skr-ticket:".length)
-      : "";
+    const topic = interaction.channel.topic || "";
+    const ticketTypeId = topic.match(/skr-ticket:([^|]+)/)?.[1] || "";
+    const ownerId = topic.match(/skr-ticket-owner:([0-9]+)/)?.[1] || "";
     const ticketType = s.ticketTypes.find(type => type.id === ticketTypeId);
     const supportRole = ticketType?.supportRole || s.ticketSupportRole;
     const closeAllowed =
@@ -641,6 +695,86 @@ client.on("interactionCreate", async interaction => {
     }
     await interaction.reply({ content: "سيتم إغلاق التذكرة خلال 3 ثوانٍ." });
     setTimeout(() => interaction.channel.delete().catch(() => {}), 3000);
+  }
+
+  if (interaction.isButton() && interaction.customId === "skr_claim_ticket") {
+    const allowed = interaction.memberPermissions?.has(PermissionFlagsBits.Administrator) ||
+      interaction.member?.roles?.cache?.some(role =>
+        role.id === settingsFor(interaction.guildId).ticketSupportRole
+      );
+    if (!allowed) return interaction.reply({ content: "استلام التذكرة مخصص لفريق الدعم أو الإدارة.", ephemeral: true });
+    await interaction.reply({ content: `تم استلام التذكرة بواسطة ${interaction.user}.`, allowedMentions: { parse: [] } });
+  }
+
+  if (interaction.isButton() && interaction.customId === "skr_delete_ticket") {
+    const allowed = interaction.memberPermissions?.has(PermissionFlagsBits.Administrator);
+    if (!allowed) return interaction.reply({ content: "حذف التذكرة مخصص للإدارة فقط.", ephemeral: true });
+    await interaction.reply({ content: "سيتم حذف التذكرة نهائيًا خلال 3 ثوانٍ." });
+    setTimeout(() => interaction.channel.delete().catch(() => {}), 3000);
+  }
+
+  if (interaction.isButton() && interaction.customId === "skr_remind_ticket") {
+    await interaction.reply({
+      content: "🔔 تذكير: يرجى الرد على صاحب التذكرة وتوضيح حالة الطلب.",
+      allowedMentions: { parse: [] }
+    });
+  }
+
+  if (interaction.isButton() && interaction.customId === "skr_add_person") {
+    const allowed = interaction.memberPermissions?.has(PermissionFlagsBits.Administrator);
+    if (!allowed) return interaction.reply({ content: "إضافة الأشخاص مخصصة للإدارة وفريق الدعم.", ephemeral: true });
+    const modal = new ModalBuilder()
+      .setCustomId("skr_add_person_modal")
+      .setTitle("إضافة شخص للتذكرة");
+    modal.addComponents(
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId("person_id")
+          .setLabel("معرّف العضو")
+          .setStyle(TextInputStyle.Short)
+          .setRequired(true)
+          .setMaxLength(25)
+          .setPlaceholder("1430...")
+      )
+    );
+    await interaction.showModal(modal);
+  }
+
+  if (interaction.isModalSubmit() && interaction.customId === "skr_add_person_modal") {
+    const personId = interaction.fields.getTextInputValue("person_id").trim();
+    if (!/^\d{15,25}$/.test(personId)) {
+      return interaction.reply({ content: "معرّف العضو غير صالح.", ephemeral: true });
+    }
+    try {
+      await interaction.channel.permissionOverwrites.edit(personId, {
+        ViewChannel: true,
+        SendMessages: true,
+        ReadMessageHistory: true
+      });
+      await interaction.reply({ content: `تمت إضافة العضو <@${personId}> إلى التذكرة.` });
+    } catch {
+      await interaction.reply({ content: "تعذر إضافة العضو.", ephemeral: true });
+    }
+  }
+
+  if (interaction.isButton() && interaction.customId === "skr_save_ticket") {
+    try {
+      const messages = await interaction.channel.messages.fetch({ limit: 100 });
+      const lines = [...messages.values()].reverse().map(message =>
+        `[${message.createdAt.toISOString()}] ${message.author.tag}: ${message.cleanContent || "(مرفق أو Embed)"}`
+      );
+      const attachment = new AttachmentBuilder(
+        Buffer.from(lines.join("\n"), "utf8"),
+        { name: `${interaction.channel.name}-transcript.txt` }
+      );
+      await interaction.reply({
+        content: "تم حفظ نص المذكرة.",
+        files: [attachment],
+        ephemeral: true
+      });
+    } catch {
+      await interaction.reply({ content: "تعذر حفظ المذكرة.", ephemeral: true });
+    }
   }
 });
 
